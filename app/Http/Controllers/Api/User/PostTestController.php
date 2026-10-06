@@ -171,17 +171,20 @@ class PostTestController extends Controller
                 $lockedPendaftaran->save();
 
                 $certService = app(\App\Services\CertificateService::class);
-                $sertifikatModel = Sertifikat::firstOrCreate([
-                    'pendaftaran_id' => $lockedPendaftaran->pendaftaran_id
-                ], [
-                    'nomor_sertifikat' => $certService->generateNomorSertifikat(now()),
-                    'verification_code' => $certService->generateVerificationCode(),
-                    'nama_lengkap_snapshot' => $user->nama_lengkap,
-                    'nip_snapshot' => $user->nip,
-                    'unit_kerja_snapshot' => $user->unit_kerja,
-                    'tanggal_terbit' => now(),
-                    'tautan_berkas' => '-'
-                ]);
+                $sertifikatModel = Sertifikat::where('pendaftaran_id', $lockedPendaftaran->pendaftaran_id)->first();
+
+                if (!$sertifikatModel) {
+                    $sertifikatModel = Sertifikat::create([
+                        'pendaftaran_id' => $lockedPendaftaran->pendaftaran_id,
+                        'nomor_sertifikat' => $certService->generateNomorSertifikat(now()),
+                        'verification_code' => $certService->generateVerificationCode(),
+                        'nama_lengkap_snapshot' => $user->nama_lengkap ?? 'Peserta',
+                        'nip_snapshot' => $user->nip ?? '-',
+                        'unit_kerja_snapshot' => $user->unit_kerja ?? 'Pemerintah Kabupaten Buleleng',
+                        'tanggal_terbit' => now(),
+                        'tautan_berkas' => '-'
+                    ]);
+                }
 
                 // Hook sinkronisasi otomatis ke SIMPEG (PRD PST-11)
                 try {

@@ -20,8 +20,9 @@ class CertificateService
     ];
 
     /**
-     * Generate nomor sertifikat resmi dinas:
+     * Generate nomor sertifikat resmi dinas yang dijamin unik:
      * Format: 800/{NOMOR URUT}/{ANGKA ROMAWI BULAN}/BKPSDM/{TAHUN}
+     * Menjamin 1 orang menyelesaikan 2 atau lebih pelatihan akan selalu mendapatkan nomor sertifikat yang berbeda dan berurutan.
      */
     public function generateNomorSertifikat(?Carbon $date = null): string
     {
@@ -30,11 +31,36 @@ class CertificateService
         $month = $date->month;
         $romawi = self::$romawiBulan[$month] ?? 'I';
 
-        // Hitung nomor urut berikutnya pada tahun berjalan
-        $countThisYear = Sertifikat::whereYear('tanggal_terbit', $year)->count();
-        $nextNumber = str_pad($countThisYear + 1, 4, '0', STR_PAD_LEFT);
+        // 1. Ambil seluruh nomor sertifikat pada tahun berjalan untuk mencari urutan nomor tertinggi
+        $existingNomor = Sertifikat::whereYear('tanggal_terbit', $year)
+            ->pluck('nomor_sertifikat');
 
-        return "800/{$nextNumber}/{$romawi}/BKPSDM/{$year}";
+        $maxNumber = 0;
+        foreach ($existingNomor as $nomor) {
+            // Cocokkan pola format "800/{nomor_urut}/..."
+            if (preg_match('/^800\/(\d+)\//', $nomor, $matches)) {
+                $num = (int)$matches[1];
+                if ($num > $maxNumber) {
+                    $maxNumber = $num;
+                }
+            }
+        }
+
+        // Tentukan nomor awal berikutnya (mengambil angka tertinggi + 1 atau count + 1)
+        $nextSeq = max($maxNumber + 1, $existingNomor->count() + 1);
+
+        // 2. Loop verifikasi untuk memastikan nomor sertifikat benar-benar UNIK di database
+        do {
+            $formattedNumber = str_pad($nextSeq, 4, '0', STR_PAD_LEFT);
+            $candidate = "800/{$formattedNumber}/{$romawi}/BKPSDM/{$year}";
+
+            $exists = Sertifikat::where('nomor_sertifikat', $candidate)->exists();
+            if ($exists) {
+                $nextSeq++;
+            }
+        } while ($exists);
+
+        return $candidate;
     }
 
     /**
