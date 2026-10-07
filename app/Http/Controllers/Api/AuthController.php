@@ -378,6 +378,7 @@ class AuthController extends Controller
             if (!$pengguna) {
                 return response()->json([
                     'status' => 'error',
+                    'error_type' => 'nip_not_found',
                     'message' => 'NIP tidak terdaftar dalam pangkalan data pengguna. Silakan periksa kembali NIP Anda.',
                 ], 404);
             }
@@ -386,6 +387,7 @@ class AuthController extends Controller
             if (!$pengguna) {
                 return response()->json([
                     'status' => 'error',
+                    'error_type' => 'email_not_found',
                     'message' => 'Data pengguna dengan email tersebut tidak ditemukan.',
                 ], 404);
             }
@@ -394,6 +396,7 @@ class AuthController extends Controller
         if ($pengguna->status !== 'aktif') {
             return response()->json([
                 'status' => 'error',
+                'error_type' => 'account_inactive',
                 'message' => 'Akun dengan NIP ini sedang dinonaktifkan. Hubungi administrator BKPSDM.',
             ], 403);
         }
@@ -408,6 +411,7 @@ class AuthController extends Controller
             if ($emailTerpakaiAktif) {
                 return response()->json([
                     'status' => 'error',
+                    'error_type' => 'email_taken',
                     'message' => 'Email ini sudah terdaftar pada akun lain yang sudah aktif.',
                 ], 422);
             }
@@ -431,7 +435,8 @@ class AuthController extends Controller
         } elseif (strtolower(trim($pengguna->email)) !== $email) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'Alamat email tidak cocok dengan data NIP yang terdaftar.',
+                'error_type' => 'email_mismatch',
+                'message' => 'Alamat email tidak sesuai dengan email yang terdaftar pada akun NIP ini. Permintaan OTP ditolak demi keamanan akun.',
             ], 422);
         }
 

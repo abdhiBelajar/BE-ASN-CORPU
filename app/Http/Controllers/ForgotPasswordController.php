@@ -113,7 +113,11 @@ class ForgotPasswordController extends Controller
             if ($emailTerpakaiAktif) {
                 $errMsg = 'Email ini sudah terdaftar pada akun lain yang sudah aktif.';
                 if ($request->wantsJson()) {
-                    return response()->json(['message' => $errMsg], 422);
+                    return response()->json([
+                        'status' => 'error',
+                        'error_type' => 'email_taken',
+                        'message' => $errMsg,
+                    ], 422);
                 }
                 return back()->with('error', $errMsg);
             }
@@ -136,9 +140,13 @@ class ForgotPasswordController extends Controller
             \App\Models\PegawaiSimpeg::where('nip', $user->nip)
                 ->update(['email' => $email]);
         } elseif (strtolower(trim($user->email)) !== $email) {
-            $errMsg = 'Alamat email tidak cocok dengan data NIP yang terdaftar.';
+            $errMsg = 'Alamat email tidak sesuai dengan email yang terdaftar pada akun NIP ini. Permintaan OTP ditolak demi keamanan akun.';
             if ($request->wantsJson()) {
-                return response()->json(['message' => $errMsg], 422);
+                return response()->json([
+                    'status' => 'error',
+                    'error_type' => 'email_mismatch',
+                    'message' => $errMsg,
+                ], 422);
             }
             return back()->with('error', $errMsg);
         }
