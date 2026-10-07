@@ -156,7 +156,10 @@ class ImportAsnCommand extends Command
             }
 
             DB::commit();
-            fclose($handle);
+            if (is_resource($handle)) {
+                fclose($handle);
+                $handle = null;
+            }
 
             $this->info("Import berhasil!");
             $this->line("- Total data ASN diproses: {$simpegCount} pegawai terdaftar di data SIMPEG lokal.");
@@ -169,7 +172,10 @@ class ImportAsnCommand extends Command
             }
         } catch (\Throwable $e) {
             DB::rollBack();
-            fclose($handle);
+            if (is_resource($handle)) {
+                fclose($handle);
+                $handle = null;
+            }
             $this->error("Terjadi kesalahan saat import: " . $e->getMessage());
             return 1;
         }
