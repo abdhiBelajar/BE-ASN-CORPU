@@ -1,24 +1,69 @@
-*.log
-.DS_Store
+# ===============================
+# 1. Environment & Credentials
+# ===============================
 .env
 .env.backup
 .env.production
-.phpactor.json
+.env.local
+auth.json
+Homestead.json
+Homestead.yaml
+
+# ===============================
+# 2. Data Sensitif PII & File Dump
+# ===============================
+# Data ASN CSV / Excel
+/database/data/*
+!/database/data/pegawai.example.csv
+*.csv
+*.xlsx
+*.xls
+*.sql
+*.sqlite*
+
+# ===============================
+# 3. Berkas Legal & Unggahan User
+# ===============================
+# Tanda tangan pejabat untuk sertifikat
+public/ttd_pejabat.png
+public/*.pem
+
+# User uploads & storage
+/storage/app/public/*
+!/storage/app/public/.gitignore
+/storage/app/private/*
+!/storage/app/private/.gitignore
+/public/storage
+
+# ===============================
+# 4. Logs & Cache Laravel
+# ===============================
+*.log
+/storage/logs/*.log
+/storage/framework/cache/data/*
+!/storage/framework/cache/data/.gitignore
+/storage/framework/sessions/*
+!/storage/framework/sessions/.gitignore
+/storage/framework/views/*
+!/storage/framework/views/.gitignore
+/storage/pail
 .phpunit.result.cache
-/.fleet
-/.idea
-/.nova
 /.phpunit.cache
-/.vscode
-/.zed
-/auth.json
+
+# ===============================
+# 5. Dependency & Build
+# ===============================
+/vendor
 /node_modules
 /public/build
 /public/hot
-/public/storage
-/storage/*.key
-/storage/pail
-/vendor
-Homestead.json
-Homestead.yaml
+
+# ===============================
+# 6. Editor & OS
+# ===============================
+.DS_Store
 Thumbs.db
+/.idea
+/.vscode
+/.fleet
+/.zed
