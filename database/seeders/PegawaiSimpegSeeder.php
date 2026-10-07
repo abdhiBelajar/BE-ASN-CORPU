@@ -67,22 +67,25 @@ class PegawaiSimpegSeeder extends Seeder
             $nama = trim($data['NAMA'] ?? '');
             $jabatan = trim($data['JABATAN'] ?? '');
             $kode = strtoupper(trim($data['KODE'] ?? ''));
-            $jenisJabatan = strtoupper(trim($data['JENIS JABATAN'] ?? ''));
-            $unitKerja = trim($data['UNIT KERJA'] ?? '');
+            $jenisJabatan = strtoupper(trim($data['JENIS JABATAN'] ?? $data['JENIS_JABATAN'] ?? ''));
+            $rumpunHeader = strtoupper(trim($data['RUMPUN JABATAN'] ?? $data['RUMPUN_JABATAN'] ?? $data['RUMPUN'] ?? ''));
+            $unitKerja = trim($data['UNIT KERJA'] ?? $data['UNIT_KERJA'] ?? '');
 
             if (empty($nip) || !is_numeric($nip)) {
                 continue;
             }
 
-            // Normalisasi rumpun_jabatan: JP, JA, JF, JPT
+            // Normalisasi otomatis rumpun_jabatan: JP, JA, JF, JPT
             $rumpun = 'JP';
-            if ($kode === 'JPT' || str_contains($jenisJabatan, 'PIMPINAN TINGGI')) {
+            $combined = $rumpunHeader . ' ' . $kode . ' ' . $jenisJabatan . ' ' . strtoupper($jabatan);
+
+            if ($rumpunHeader === 'JPT' || $kode === 'JPT' || str_contains($combined, 'PIMPINAN TINGGI')) {
                 $rumpun = 'JPT';
-            } elseif ($kode === 'JA' || str_contains($jenisJabatan, 'ADMINISTRATOR') || str_contains($jenisJabatan, 'PENGAWAS')) {
+            } elseif ($rumpunHeader === 'JA' || $kode === 'JA' || str_contains($combined, 'ADMINISTRATOR') || str_contains($combined, 'PENGAWAS')) {
                 $rumpun = 'JA';
-            } elseif ($kode === 'JF' || str_contains($jenisJabatan, 'FUNGSIONAL')) {
+            } elseif ($rumpunHeader === 'JF' || $kode === 'JF' || str_contains($combined, 'FUNGSIONAL')) {
                 $rumpun = 'JF';
-            } elseif ($kode === 'JP' || str_contains($jenisJabatan, 'PELAKSANA')) {
+            } elseif ($rumpunHeader === 'JP' || $kode === 'JP' || str_contains($combined, 'PELAKSANA')) {
                 $rumpun = 'JP';
             }
 
