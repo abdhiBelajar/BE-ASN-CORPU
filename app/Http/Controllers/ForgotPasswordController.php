@@ -86,12 +86,20 @@ class ForgotPasswordController extends Controller
             $user = Pengguna::whereRaw('LOWER(email) = ?', [$email])->first();
         }
 
-        if (!$user || $user->status !== 'aktif') {
-            $msg = 'Jika NIP dan email sesuai dengan data kami, kode OTP telah dikirim ke email tersebut.';
+        if (!$user) {
+            $errMsg = 'NIP tidak terdaftar dalam pangkalan data pengguna. Silakan periksa kembali NIP Anda.';
             if ($request->wantsJson()) {
-                return response()->json(['message' => $msg]);
+                return response()->json(['message' => $errMsg], 404);
             }
-            return back()->with('error', 'Data NIP tidak ditemukan atau akun Anda tidak aktif.');
+            return back()->with('error', $errMsg);
+        }
+
+        if ($user->status !== 'aktif') {
+            $errMsg = 'Akun dengan NIP ini sedang dinonaktifkan. Hubungi administrator BKPSDM.';
+            if ($request->wantsJson()) {
+                return response()->json(['message' => $errMsg], 403);
+            }
+            return back()->with('error', $errMsg);
         }
 
         // Jika akun belum memiliki email (data awal dari SIMPEG belum ada email)
@@ -128,9 +136,9 @@ class ForgotPasswordController extends Controller
             \App\Models\PegawaiSimpeg::where('nip', $user->nip)
                 ->update(['email' => $email]);
         } elseif (strtolower(trim($user->email)) !== $email) {
-            $errMsg = 'Alamat email tidak cocok dengan data akun Anda.';
+            $errMsg = 'Alamat email tidak cocok dengan data NIP yang terdaftar.';
             if ($request->wantsJson()) {
-                return response()->json(['message' => 'Jika NIP dan email sesuai dengan data kami, kode OTP telah dikirim ke email tersebut.']);
+                return response()->json(['message' => $errMsg], 422);
             }
             return back()->with('error', $errMsg);
         }
