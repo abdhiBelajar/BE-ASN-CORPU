@@ -67,3 +67,10 @@ Thumbs.db
 /.vscode
 /.fleet
 /.zed
+
+# ===============================
+# 7. Seeders (Dikecualikan dari Git)
+# ===============================
+/database/seeders/*
+!/database/seeders/.gitkeep
+
