@@ -5,13 +5,14 @@ namespace App\Models;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Laravel\Sanctum\HasApiTokens;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 
 class Pengguna extends Authenticatable
 {
-    use HasApiTokens, SoftDeletes;
+    use HasApiTokens, SoftDeletes, HasUuids;
 
     protected $table = 'pengguna';
     protected $primaryKey = 'pengguna_id';
@@ -169,7 +170,7 @@ class Pengguna extends Authenticatable
         $komunitas = $pembelajaran->komunitas ?? \App\Models\Komunitas::find($pembelajaran->komunitas_id);
 
         if ($komunitas && $komunitas->isUmum() && config('komunitas.umum_hanya_pembuat', false)) {
-            return (int) $pembelajaran->dirancang_oleh_pengguna_id === (int) $this->pengguna_id;
+            return (string) $pembelajaran->dirancang_oleh_pengguna_id === (string) $this->pengguna_id;
         }
 
         return true;

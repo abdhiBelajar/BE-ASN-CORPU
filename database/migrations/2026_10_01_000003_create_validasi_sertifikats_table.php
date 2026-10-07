@@ -31,7 +31,7 @@ return new class extends Migration
         if (!Schema::hasTable('validasi_sertifikat')) {
             Schema::create('validasi_sertifikat', function (Blueprint $table) {
                 $table->id();
-                $table->unsignedBigInteger('sertifikat_id');
+                $table->foreignUuid('sertifikat_id')->constrained('sertifikat', 'sertifikat_id')->cascadeOnDelete();
                 $table->string('nomor_sertifikat', 100);
                 $table->string('ip_address', 45)->nullable();
                 $table->text('user_agent')->nullable();
@@ -40,7 +40,6 @@ return new class extends Migration
                 $table->timestamp('scanned_at')->useCurrent();
                 $table->timestamps();
 
-                $table->foreign('sertifikat_id')->references('sertifikat_id')->on('sertifikat')->onDelete('cascade');
                 $table->index(['sertifikat_id', 'scanned_at']);
                 $table->index('nomor_sertifikat');
             });

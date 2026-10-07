@@ -14,12 +14,11 @@ return new class extends Migration
         Schema::create('komunitas_pengguna', function (Blueprint $table) {
             $table->id('komunitas_pengguna_id');
             $table->unsignedBigInteger('komunitas_id');
-            $table->unsignedBigInteger('pengguna_id');
+            $table->foreignUuid('pengguna_id')->constrained('pengguna', 'pengguna_id')->cascadeOnDelete();
             $table->timestamp('bergabung_pada')->useCurrent();
             
             // Foreign keys
             $table->foreign('komunitas_id')->references('komunitas_id')->on('komunitas')->onDelete('cascade');
-            $table->foreign('pengguna_id')->references('pengguna_id')->on('pengguna')->onDelete('cascade');
             
             // Memastikan satu user hanya bisa gabung satu komunitas yang sama sekali
             $table->unique(['komunitas_id', 'pengguna_id']);

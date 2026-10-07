@@ -14,11 +14,10 @@ return new class extends Migration
         Schema::create('admin_komunitas', function (Blueprint $table) {
             $table->id('admin_komunitas_id');
             $table->unsignedBigInteger('komunitas_id');
-            $table->unsignedBigInteger('pengguna_id');
+            $table->foreignUuid('pengguna_id')->constrained('pengguna', 'pengguna_id')->cascadeOnDelete();
             $table->timestamp('ditetapkan_pada')->useCurrent();
 
             $table->foreign('komunitas_id')->references('komunitas_id')->on('komunitas')->onDelete('cascade');
-            $table->foreign('pengguna_id')->references('pengguna_id')->on('pengguna')->onDelete('cascade');
             $table->unique(['komunitas_id', 'pengguna_id']);
         });
     }

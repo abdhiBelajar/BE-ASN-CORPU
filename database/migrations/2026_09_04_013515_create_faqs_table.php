@@ -14,10 +14,8 @@ return new class extends Migration
             $table->text('jawaban');
             $table->string('kategori', 100)->nullable();
             $table->unsignedInteger('urutan')->default(0);
-            $table->unsignedBigInteger('dibuat_oleh_pengguna_id');
+            $table->foreignUuid('dibuat_oleh_pengguna_id')->constrained('pengguna', 'pengguna_id')->cascadeOnDelete();
             $table->timestamp('dibuat_pada')->useCurrent();
-
-            $table->foreign('dibuat_oleh_pengguna_id')->references('pengguna_id')->on('pengguna')->onDelete('cascade');
         });
     }
 

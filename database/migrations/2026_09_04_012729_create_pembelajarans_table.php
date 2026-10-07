@@ -11,7 +11,7 @@ return new class extends Migration
         Schema::create('pembelajaran', function (Blueprint $table) {
             $table->id('pembelajaran_id');
             $table->unsignedBigInteger('komunitas_id');
-            $table->unsignedBigInteger('dirancang_oleh_pengguna_id');
+            $table->foreignUuid('dirancang_oleh_pengguna_id')->constrained('pengguna', 'pengguna_id')->cascadeOnDelete();
             $table->string('judul_pembelajaran', 255);
             $table->text('deskripsi')->nullable();
             $table->string('kategori', 100)->nullable();
@@ -28,7 +28,6 @@ return new class extends Migration
             $table->timestamp('diperbarui_pada')->useCurrent()->useCurrentOnUpdate();
 
             $table->foreign('komunitas_id')->references('komunitas_id')->on('komunitas')->onDelete('cascade');
-            $table->foreign('dirancang_oleh_pengguna_id')->references('pengguna_id')->on('pengguna')->onDelete('cascade');
             
             $table->index(['komunitas_id', 'status']);
             $table->index(['tanggal_mulai', 'tanggal_selesai']);

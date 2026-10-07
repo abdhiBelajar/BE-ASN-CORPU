@@ -9,7 +9,7 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('sertifikat', function (Blueprint $table) {
-            $table->id('sertifikat_id');
+            $table->uuid('sertifikat_id')->primary();
             $table->unsignedBigInteger('pendaftaran_id')->unique();
             $table->string('nomor_sertifikat', 100)->unique();
             $table->string('nama_lengkap_snapshot', 100);

@@ -10,7 +10,7 @@ return new class extends Migration
     {
         Schema::create('pendaftaran_pembelajaran', function (Blueprint $table) {
             $table->id('pendaftaran_id');
-            $table->unsignedBigInteger('pengguna_id');
+            $table->foreignUuid('pengguna_id')->constrained('pengguna', 'pengguna_id')->cascadeOnDelete();
             $table->unsignedBigInteger('pembelajaran_id');
             $table->string('sub_bidang_dipilih', 100)->nullable();
             $table->decimal('persentase_progres', 5, 2)->default(0);
@@ -18,7 +18,6 @@ return new class extends Migration
             $table->timestamp('terdaftar_pada')->useCurrent();
             $table->timestamp('diselesaikan_pada')->nullable();
 
-            $table->foreign('pengguna_id')->references('pengguna_id')->on('pengguna')->onDelete('cascade');
             $table->foreign('pembelajaran_id')->references('pembelajaran_id')->on('pembelajaran')->onDelete('cascade');
             $table->unique(['pengguna_id', 'pembelajaran_id']);
         });

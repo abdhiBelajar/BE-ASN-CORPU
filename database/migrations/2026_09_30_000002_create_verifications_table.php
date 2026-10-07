@@ -11,7 +11,7 @@ return new class extends Migration
         Schema::create('verifications', function (Blueprint $table) {
             $table->id();
 
-            $table->foreignId('user_id')
+            $table->foreignUuid('user_id')
                 ->constrained('pengguna', 'pengguna_id')
                 ->cascadeOnDelete();
 

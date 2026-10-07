@@ -9,17 +9,14 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('help_tiket', function (Blueprint $table) {
-            $table->id('help_tiket_id');
-            $table->unsignedBigInteger('pengguna_id');
+            $table->uuid('help_tiket_id')->primary();
+            $table->foreignUuid('pengguna_id')->constrained('pengguna', 'pengguna_id')->cascadeOnDelete();
             $table->string('subjek', 200);
             $table->text('deskripsi');
             $table->enum('status', ['terbuka', 'diproses', 'selesai'])->default('terbuka')->index();
-            $table->unsignedBigInteger('ditangani_oleh_pengguna_id')->nullable();
+            $table->foreignUuid('ditangani_oleh_pengguna_id')->nullable()->constrained('pengguna', 'pengguna_id')->nullOnDelete();
             $table->timestamp('dibuat_pada')->useCurrent();
             $table->timestamp('diselesaikan_pada')->nullable();
-
-            $table->foreign('pengguna_id')->references('pengguna_id')->on('pengguna')->onDelete('cascade');
-            $table->foreign('ditangani_oleh_pengguna_id')->references('pengguna_id')->on('pengguna')->onDelete('set null');
         });
     }
 
