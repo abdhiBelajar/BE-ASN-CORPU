@@ -36,9 +36,9 @@ class Pengguna extends Authenticatable
     }
 
     /** Set sandi acak yang tidak diketahui siapa pun + tandai belum aktivasi. Belum di-save. */
-    public function acakKataSandi(): static
+    public function acakKataSandi(?string $precomputedHash = null): static
     {
-        $this->kata_sandi_hash = Hash::make(Str::random(48));
+        $this->kata_sandi_hash = $precomputedHash ?: Hash::make(Str::random(48));
         $this->kata_sandi_diatur_pada = null;
         return $this;
     }

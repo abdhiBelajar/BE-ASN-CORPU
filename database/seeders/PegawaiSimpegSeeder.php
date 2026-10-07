@@ -14,6 +14,7 @@ class PegawaiSimpegSeeder extends Seeder
     public function run(): void
     {
         $possiblePaths = [
+            database_path('data/pegawai.csv'),
             database_path('data/db_peg_bkpsdm_test_lms.csv'),
             base_path('../db_peg_bkpsdm_test_lms.csv'),
             base_path('database/data/db_peg_bkpsdm_test_lms.csv'),
@@ -40,25 +41,46 @@ class PegawaiSimpegSeeder extends Seeder
             return;
         }
 
+        // Deteksi delimiter (; atau ,)
+        $firstLine = fgets($handle);
+        $delimiter = (substr_count((string) $firstLine, ';') > substr_count((string) $firstLine, ',')) ? ';' : ',';
+        rewind($handle);
+
         // Baca header CSV
-        $header = fgetcsv($handle, 1000, ',');
+        $header = fgetcsv($handle, 0, $delimiter);
         if (!$header) {
             $this->command->error("Header CSV kosong.");
             fclose($handle);
             return;
         }
 
+        // Jika baris pertama adalah dummy header (misal Column1, Column2), baca baris berikutnya
+        if (isset($header[0]) && stripos($header[0], 'COLUMN') !== false) {
+            $header = fgetcsv($handle, 0, $delimiter);
+            if (!$header) {
+                $this->command->error("Header CSV kosong.");
+                fclose($handle);
+                return;
+            }
+        }
+
         // Normalisasi nama kolom header
         $cleanHeader = array_map(function ($col) {
+            $col = preg_replace('/^\xEF\xBB\xBF/', '', trim($col));
             return strtoupper(trim($col));
         }, $header);
 
         $inserted = 0;
         $updated = 0;
 
-        while (($row = fgetcsv($handle, 1000, ',')) !== false) {
-            if (count($row) < count($cleanHeader)) {
+        $headerCount = count($cleanHeader);
+        while (($row = fgetcsv($handle, 0, $delimiter)) !== false) {
+            if (count($row) < $headerCount) {
                 continue;
+            }
+
+            if (count($row) > $headerCount) {
+                $row = array_slice($row, 0, $headerCount);
             }
 
             $data = array_combine($cleanHeader, $row);

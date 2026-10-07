@@ -34,8 +34,10 @@ class ImportAsnCommand extends Command
 
         if (!$filePath) {
             $defaultPaths = [
+                database_path('data/pegawai.csv'),
                 database_path('data/db_peg_bkpsdm_test_lms.csv'),
                 base_path('../db_peg_bkpsdm_test_lms.csv'),
+                base_path('database/data/db_peg_bkpsdm_test_lms.csv'),
             ];
 
             foreach ($defaultPaths as $path) {
@@ -60,25 +62,46 @@ class ImportAsnCommand extends Command
             return 1;
         }
 
-        $header = fgetcsv($handle, 1000, ',');
+        // Deteksi delimiter (; atau ,)
+        $firstLine = fgets($handle);
+        $delimiter = (substr_count((string) $firstLine, ';') > substr_count((string) $firstLine, ',')) ? ';' : ',';
+        rewind($handle);
+
+        $header = fgetcsv($handle, 0, $delimiter);
         if (!$header) {
             $this->error("File CSV kosong.");
             fclose($handle);
             return 1;
         }
 
+        // Jika baris pertama adalah dummy header (misal Column1, Column2), baca baris berikutnya
+        if (isset($header[0]) && stripos($header[0], 'COLUMN') !== false) {
+            $header = fgetcsv($handle, 0, $delimiter);
+            if (!$header) {
+                $this->error("Header CSV kosong.");
+                fclose($handle);
+                return 1;
+            }
+        }
+
         $cleanHeader = array_map(function ($col) {
+            $col = preg_replace('/^\xEF\xBB\xBF/', '', trim($col));
             return strtoupper(trim($col));
         }, $header);
 
+        $headerCount = count($cleanHeader);
         $totalRows = 0;
         $simpegCount = 0;
 
         DB::beginTransaction();
         try {
-            while (($row = fgetcsv($handle, 1000, ',')) !== false) {
-                if (count($row) < count($cleanHeader)) {
+            while (($row = fgetcsv($handle, 0, $delimiter)) !== false) {
+                if (count($row) < $headerCount) {
                     continue;
+                }
+
+                if (count($row) > $headerCount) {
+                    $row = array_slice($row, 0, $headerCount);
                 }
 
                 $totalRows++;

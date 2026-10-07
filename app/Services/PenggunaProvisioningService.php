@@ -14,7 +14,7 @@ class PenggunaProvisioningService
      * Provisioning satu pegawai ke tabel pengguna.
      * Return: 'dibuat' | 'diperbarui' | 'dilewati'
      */
-    public function provision(PegawaiSimpeg $p): string
+    public function provision(PegawaiSimpeg $p, ?string $defaultPasswordHash = null): string
     {
         // 1. Cari Pengguna::withTrashed()->where('nip', $p->nip)->first()
         $pengguna = Pengguna::withTrashed()->where('nip', $p->nip)->first();
@@ -67,7 +67,7 @@ class PenggunaProvisioningService
         }
 
         // 6. Jika belum ada -> dalam DB::transaction
-        return DB::transaction(function () use ($p, $emailValid) {
+        return DB::transaction(function () use ($p, $emailValid, $defaultPasswordHash) {
             $u = new Pengguna([
                 'nip' => $p->nip,
                 'nama_lengkap' => $p->nama_lengkap,
@@ -78,7 +78,7 @@ class PenggunaProvisioningService
                 'unit_kerja' => $p->unit_kerja,
                 'status' => 'aktif',
             ]);
-            $u->acakKataSandi()->save();
+            $u->acakKataSandi($defaultPasswordHash)->save();
 
             PenggunaPeran::create([
                 'pengguna_id' => $u->pengguna_id,
@@ -102,7 +102,9 @@ class PenggunaProvisioningService
             'tanpa_email' => 0,
         ];
 
-        PegawaiSimpeg::query()->chunkById(500, function ($pegawaiList) use (&$stats, $dryRun) {
+        $defaultPasswordHash = \Illuminate\Support\Facades\Hash::make(\Illuminate\Support\Str::random(48));
+
+        PegawaiSimpeg::query()->chunkById(500, function ($pegawaiList) use (&$stats, $dryRun, $defaultPasswordHash) {
             foreach ($pegawaiList as $p) {
                 if ($dryRun) {
                     if (strlen($p->nip) > 20) {
@@ -143,10 +145,14 @@ class PenggunaProvisioningService
                         }
                     }
                 } else {
-                    $status = $this->provision($p);
+                    $status = $this->provision($p, $defaultPasswordHash);
                     $stats[$status]++;
 
-                    if ($status !== 'dilewati') {
+                    if ($status === 'dibuat') {
+                        if (empty($p->email) || !filter_var(trim($p->email), FILTER_VALIDATE_EMAIL)) {
+                            $stats['tanpa_email']++;
+                        }
+                    } elseif ($status === 'diperbarui') {
                         $pengguna = Pengguna::where('nip', $p->nip)->first();
                         if (!$pengguna || empty($pengguna->email) || preg_match('/^\d+@asn\.bulelengkab\.go\.id$/i', (string)$pengguna->email)) {
                             $stats['tanpa_email']++;
