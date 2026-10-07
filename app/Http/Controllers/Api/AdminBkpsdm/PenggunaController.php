@@ -13,9 +13,9 @@ class PenggunaController extends Controller
      */
     public function index(Request $request)
     {
-        $query = \App\Models\Pengguna::with(['daftarPeran']);
+        $query = \App\Models\Pengguna::with(['daftarPeran', 'adminKomunitas']);
 
-        if ($request->has('peran') && !empty($request->peran)) {
+        if ($request->filled('peran')) {
             $reqPeran = $request->peran;
             $query->where(function($q) use ($reqPeran) {
                 $q->where('peran', $reqPeran)
@@ -25,44 +25,59 @@ class PenggunaController extends Controller
             });
         }
 
-        if ($request->has('search') && !empty($request->search)) {
-            $search = $request->search;
+        if ($request->filled('search')) {
+            $search = trim($request->search);
             $query->where(function($q) use ($search) {
                 $q->where('nama_lengkap', 'like', '%' . $search . '%')
                   ->orWhere('nip', 'like', '%' . $search . '%')
-                  ->orWhere('email', 'like', '%' . $search . '%');
+                  ->orWhere('email', 'like', '%' . $search . '%')
+                  ->orWhere('rumpun_jabatan', 'like', '%' . $search . '%')
+                  ->orWhere('unit_kerja', 'like', '%' . $search . '%');
             });
         }
+
+        if ($request->boolean('belum_aktivasi')) {
+            $query->whereNull('kata_sandi_diatur_pada');
+        }
+
+        if ($request->filled('status')) {
+            $query->where('status', $request->status);
+        }
+
+        // Batasi selalu dengan paginasi (default 20 data per page)
+        $page = max((int) $request->input('page', 1), 1);
+        $perPage = min(max((int) $request->input('per_page', 20), 5), 100);
+        $pengguna = $query->latest('dibuat_pada')->paginate($perPage, ['*'], 'page', $page);
 
         $transformUser = function($u) {
             $data = $u->toArray();
             $data['roles'] = $u->roles_list;
-            $ak = \App\Models\AdminKomunitas::where('pengguna_id', $u->pengguna_id)->first();
-            $data['komunitas_id'] = $ak?->komunitas_id;
+            $data['komunitas_id'] = $u->adminKomunitas?->komunitas_id;
             return $data;
         };
 
-        if ($request->has('page') || $request->has('per_page')) {
-            $perPage = (int) $request->input('per_page', 25);
-            $pengguna = $query->latest('dibuat_pada')->paginate($perPage);
-
-            return response()->json([
-                'message' => 'Daftar Pengguna',
-                'data' => array_map($transformUser, $pengguna->items()),
-                'meta' => [
-                    'current_page' => $pengguna->currentPage(),
-                    'last_page' => $pengguna->lastPage(),
-                    'per_page' => $pengguna->perPage(),
-                    'total' => $pengguna->total(),
-                ]
-            ]);
-        }
-
-        $pengguna = $query->latest('dibuat_pada')->get();
+        // Ringkasan statistik untuk widget di frontend
+        $stats = [
+            'total' => \App\Models\Pengguna::count(),
+            'aktif' => \App\Models\Pengguna::where('status', 'aktif')->count(),
+            'admin_komunitas' => \App\Models\Pengguna::where('peran', 'admin_komunitas')
+                ->orWhereHas('daftarPeran', fn($q) => $q->where('peran', 'admin_komunitas'))
+                ->count(),
+            'belum_aktivasi' => \App\Models\Pengguna::whereNull('kata_sandi_diatur_pada')->count(),
+        ];
 
         return response()->json([
             'message' => 'Daftar Pengguna',
-            'data' => $pengguna->map($transformUser)
+            'data' => array_map($transformUser, $pengguna->items()),
+            'meta' => [
+                'current_page' => $pengguna->currentPage(),
+                'last_page' => $pengguna->lastPage(),
+                'per_page' => $pengguna->perPage(),
+                'total' => $pengguna->total(),
+                'from' => $pengguna->firstItem() ?? 0,
+                'to' => $pengguna->lastItem() ?? 0,
+            ],
+            'stats' => $stats
         ]);
     }
 

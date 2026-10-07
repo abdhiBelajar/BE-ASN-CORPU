@@ -110,9 +110,17 @@ class Pengguna extends Authenticatable
         return $this->hasMany(\App\Models\PenggunaPeran::class, 'pengguna_id', 'pengguna_id');
     }
 
+    public function adminKomunitas()
+    {
+        return $this->hasOne(\App\Models\AdminKomunitas::class, 'pengguna_id', 'pengguna_id');
+    }
+
     public function getRolesListAttribute(): array
     {
-        $roles = $this->daftarPeran()->pluck('peran')->toArray();
+        $roles = $this->relationLoaded('daftarPeran')
+            ? $this->daftarPeran->pluck('peran')->toArray()
+            : $this->daftarPeran()->pluck('peran')->toArray();
+
         if (empty($roles) && !empty($this->peran)) {
             $roles = [$this->peran];
         }
