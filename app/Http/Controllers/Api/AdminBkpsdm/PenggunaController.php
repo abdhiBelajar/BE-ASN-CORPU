@@ -88,14 +88,14 @@ class PenggunaController extends Controller
     {
         $request->validate([
             'nip' => 'required|string|unique:pengguna,nip',
-            'nama_lengkap' => 'required|string',
+            'nama_lengkap' => 'required|string|max:200',
             'email' => 'required|email:rfc|unique:pengguna,email',
             'roles' => 'nullable|array|min:1',
             'roles.*' => 'in:admin_bkpsdm,admin_komunitas,peserta',
             'peran' => 'nullable|in:admin_bkpsdm,admin_komunitas,peserta',
             'jabatan' => 'nullable|string',
             'rumpun_jabatan' => 'nullable|in:JPT,JA,JF,JP,Pelaksana',
-            'unit_kerja' => 'nullable|string',
+            'unit_kerja' => 'nullable|string|max:200',
             'komunitas_id' => 'nullable|exists:komunitas,komunitas_id'
         ]);
 
@@ -187,6 +187,8 @@ class PenggunaController extends Controller
     public function update(Request $request, string $id)
     {
         $request->validate([
+            'nama_lengkap' => 'nullable|string|max:200',
+            'unit_kerja' => 'nullable|string|max:200',
             'email' => ['nullable', 'email:rfc', Rule::unique('pengguna', 'email')->ignore($id, 'pengguna_id')],
             'roles' => 'nullable|array|min:1',
             'roles.*' => 'in:admin_bkpsdm,admin_komunitas,peserta',
@@ -232,6 +234,14 @@ class PenggunaController extends Controller
                 } else {
                     \App\Models\AdminKomunitas::where('pengguna_id', $pengguna->pengguna_id)->delete();
                 }
+            }
+
+            if ($request->has('nama_lengkap')) {
+                $pengguna->nama_lengkap = $request->nama_lengkap;
+            }
+
+            if ($request->has('unit_kerja')) {
+                $pengguna->unit_kerja = $request->unit_kerja;
             }
 
             if ($request->has('email')) {
