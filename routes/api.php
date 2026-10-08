@@ -24,13 +24,15 @@ Route::get('/sertifikat/validasi/{code}', [\App\Http\Controllers\Api\Certificate
     ->where('code', '.*')
     ->middleware('throttle:60,1');
 
+// Kategori Kursus Publik (Katalog & Filter Pengguna)
+Route::get('/kategori-kursus', [KategoriKursusController::class, 'index']);
+
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/me', [AuthController::class, 'me']);
     Route::post('/change-password/request-otp', [AuthController::class, 'changePasswordRequestOtp'])->middleware('throttle:6,1');
     Route::post('/change-password/verify', [AuthController::class, 'changePasswordVerify'])->middleware('throttle:6,1');
     Route::post('/switch-role', [AuthController::class, 'switchRole']);
     Route::post('/logout', [AuthController::class, 'logout']);
-    Route::get('/kategori-kursus', [KategoriKursusController::class, 'index']);
 });
 
 // Admin BKPSDM Routes

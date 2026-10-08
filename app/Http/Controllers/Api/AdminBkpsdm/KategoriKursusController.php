@@ -42,7 +42,12 @@ class KategoriKursusController extends Controller
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'nama_kategori' => 'required|string|max:255|unique:kategori_kursus,nama_kategori',
+            'nama_kategori' => [
+                'required',
+                'string',
+                'max:255',
+                Rule::unique('kategori_kursus', 'nama_kategori')->whereNull('deleted_at')
+            ],
             'deskripsi' => 'nullable|string|max:1000',
         ], [
             'nama_kategori.required' => 'Nama kategori wajib diisi.',
@@ -50,10 +55,19 @@ class KategoriKursusController extends Controller
             'nama_kategori.max' => 'Nama kategori maksimal 255 karakter.',
         ]);
 
-        $kategori = KategoriKursus::create([
-            'nama_kategori' => trim($validated['nama_kategori']),
-            'deskripsi' => $validated['deskripsi'] ?? null,
-        ]);
+        $existing = KategoriKursus::withTrashed()->where('nama_kategori', trim($validated['nama_kategori']))->first();
+        if ($existing) {
+            $existing->restore();
+            $existing->update([
+                'deskripsi' => $validated['deskripsi'] ?? null,
+            ]);
+            $kategori = $existing;
+        } else {
+            $kategori = KategoriKursus::create([
+                'nama_kategori' => trim($validated['nama_kategori']),
+                'deskripsi' => $validated['deskripsi'] ?? null,
+            ]);
+        }
 
         return response()->json([
             'success' => true,
@@ -89,7 +103,7 @@ class KategoriKursusController extends Controller
                 'required',
                 'string',
                 'max:255',
-                Rule::unique('kategori_kursus', 'nama_kategori')->ignore($kategori->kategori_id, 'kategori_id')
+                Rule::unique('kategori_kursus', 'nama_kategori')->ignore($kategori->kategori_id, 'kategori_id')->whereNull('deleted_at')
             ],
             'deskripsi' => 'nullable|string|max:1000',
         ], [
@@ -126,7 +140,7 @@ class KategoriKursusController extends Controller
             ], 422);
         }
 
-        $kategori->delete();
+        $kategori->forceDelete();
 
         return response()->json([
             'success' => true,
