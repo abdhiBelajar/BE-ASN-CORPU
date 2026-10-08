@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\AdminBkpsdm\PusatBantuanController;
 use App\Http\Controllers\Api\AdminBkpsdm\KategoriKursusController;
 
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
+Route::post('/forgot-password/check-nip', [AuthController::class, 'checkNip'])->middleware('throttle:30,1');
 Route::post('/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:lupa-sandi');
 Route::post('/forgot-password/verify', [AuthController::class, 'verifyOtp'])->middleware('throttle:6,1');
 Route::post('/forgot-password/resend', [AuthController::class, 'resendOtp'])->middleware('throttle:6,1');

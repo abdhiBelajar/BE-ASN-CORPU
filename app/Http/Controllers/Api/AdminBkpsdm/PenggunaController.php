@@ -275,31 +275,10 @@ class PenggunaController extends Controller
      */
     public function destroy(Request $request, string $id)
     {
-        $pengguna = \App\Models\Pengguna::findOrFail($id);
-
-        // 1. Proteksi Anti-Lockout: Cegah menghapus akun sendiri
-        if ((string)$pengguna->pengguna_id === (string)$request->user()->pengguna_id) {
-            return response()->json([
-                'message' => 'Anda tidak dapat menghapus akun Anda sendiri.'
-            ], 400);
-        }
-
-        // 2. Proteksi Anti-Lockout: Cegah menghapus admin_bkpsdm terakhir
-        if ($pengguna->peran === 'admin_bkpsdm') {
-            $adminCount = \App\Models\Pengguna::where('peran', 'admin_bkpsdm')->count();
-            if ($adminCount <= 1) {
-                return response()->json([
-                    'message' => 'Tidak dapat menghapus Administrator BKPSDM terakhir di sistem.'
-                ], 400);
-            }
-        }
-
-        $pengguna->tokens()->delete();
-        $pengguna->delete(); // Soft delete melalui SoftDeletes trait
-
         return response()->json([
-            'message' => 'Pengguna berhasil dihapus'
-        ]);
+            'status' => 'error',
+            'message' => 'Fitur penghapusan akun dinonaktifkan demi integritas data kepegawaian dan riwayat pelatihan. Untuk membatasi akses pengguna, silakan ubah status akun menjadi nonaktif.',
+        ], 403);
     }
 
     public function resetPassword(string $id)
@@ -309,7 +288,8 @@ class PenggunaController extends Controller
         $pengguna->tokens()->delete();
 
         return response()->json([
-            'message' => 'Kata sandi lama dinonaktifkan dan semua sesi login dihapus. Pengguna harus memakai "Lupa Kata Sandi" untuk membuat kata sandi baru.'
+            'status' => 'success',
+            'message' => 'Kata sandi pengguna berhasil direset secara acak. Pengguna harus mengatur kata sandi baru melalui menu Lupa Kata Sandi.',
         ]);
     }
 }

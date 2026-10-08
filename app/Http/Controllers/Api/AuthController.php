@@ -63,6 +63,15 @@ class AuthController extends Controller
             ->orWhere('email', $identifier)
             ->first();
 
+        // Cek status akun: jika dinonaktifkan oleh admin, langsung tolak login dengan pemberitahuan jelas
+        if ($pengguna && $pengguna->status !== 'aktif') {
+            return response()->json([
+                'status' => 'error',
+                'error_type' => 'account_inactive',
+                'message' => 'Akun Anda sedang dinonaktifkan oleh Administrator BKPSDM. Anda tidak dapat masuk ke sistem. Silakan hubungi BKPSDM Kabupaten Buleleng.',
+            ], 403);
+        }
+
         // Hash::check selalu dijalankan agar waktu respons tidak membedakan NIP ada/tidak ada.
         $dummy = Cache::rememberForever('auth:dummy_hash', fn () => Hash::make(Str::random(16)));
         $cocok = Hash::check($request->password, $pengguna?->kata_sandi_hash ?? $dummy);
@@ -323,6 +332,81 @@ class AuthController extends Controller
         return response()->json([
             'message' => 'Password berhasil diubah.'
         ]);
+    }
+
+    /**
+     * Cek keberadaan NIP dan kembalikan email bertopeng (masked) untuk panduan reset kata sandi
+     */
+    public function checkNip(Request $request)
+    {
+        $request->validate([
+            'nip' => 'required|string',
+        ]);
+
+        $nip = trim($request->nip);
+
+        $pengguna = Pengguna::where('nip', $nip)->first();
+        if (!$pengguna) {
+            $pegawai = \App\Models\PegawaiSimpeg::where('nip', $nip)->first();
+            if ($pegawai) {
+                app(\App\Services\PenggunaProvisioningService::class)->provision($pegawai);
+                $pengguna = Pengguna::where('nip', $nip)->first();
+            }
+        }
+
+        if (!$pengguna) {
+            return response()->json([
+                'status' => 'error',
+                'error_type' => 'nip_not_found',
+                'message' => 'NIP tidak terdaftar dalam pangkalan data pengguna. Silakan periksa kembali NIP Anda.',
+            ], 404);
+        }
+
+        if ($pengguna->status !== 'aktif') {
+            return response()->json([
+                'status' => 'error',
+                'error_type' => 'account_inactive',
+                'message' => 'Akun dengan NIP ini sedang dinonaktifkan. Hubungi administrator BKPSDM.',
+            ], 403);
+        }
+
+        $rawEmail = trim((string) $pengguna->email);
+        $hasEmail = !empty($rawEmail) && filter_var($rawEmail, FILTER_VALIDATE_EMAIL);
+
+        return response()->json([
+            'status' => 'success',
+            'nip' => $pengguna->nip,
+            'nama_lengkap' => $pengguna->nama_lengkap,
+            'has_email' => (bool) $hasEmail,
+            'masked_email' => $hasEmail ? $this->maskEmail($rawEmail) : null,
+        ]);
+    }
+
+    /**
+     * Samarkan karakter nama email dengan karakter asterisks (*)
+     * Contoh: ketutsupartha@bulelengkab.go.id -> ke********ha@bulelengkab.go.id
+     */
+    protected function maskEmail(string $email): string
+    {
+        $parts = explode('@', $email, 2);
+        if (count($parts) < 2) {
+            return $email;
+        }
+
+        $username = $parts[0];
+        $domain = $parts[1];
+        $len = strlen($username);
+
+        if ($len <= 2) {
+            $maskedUser = substr($username, 0, 1) . '*';
+        } elseif ($len <= 4) {
+            $maskedUser = substr($username, 0, 1) . str_repeat('*', $len - 2) . substr($username, -1);
+        } else {
+            $asteriskCount = max(4, $len - 4);
+            $maskedUser = substr($username, 0, 2) . str_repeat('*', $asteriskCount) . substr($username, -2);
+        }
+
+        return $maskedUser . '@' . $domain;
     }
 
     public function forgotPassword(Request $request)
