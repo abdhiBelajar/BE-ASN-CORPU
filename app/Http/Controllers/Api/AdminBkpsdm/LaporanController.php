@@ -140,27 +140,41 @@ class LaporanController extends Controller
     public function peserta(Request $request)
     {
         $items = $this->getPesertaData($request);
+        $total = $items->count();
 
-        if ($request->has('page') || $request->has('per_page')) {
-            $perPage = (int) $request->input('per_page', 10);
-            $page = (int) $request->input('page', 1);
-            $slice = $items->slice(($page - 1) * $perPage, $perPage)->values();
+        // Calculate overall stats for cards
+        $stats = [
+            'total_peserta' => $total,
+            'progres_rata_rata' => $total > 0 ? round($items->avg('progres')) : 0,
+            'sertifikat_terbit' => $items->where('has_sertifikat', true)->count(),
+            'tingkat_kelulusan' => $total > 0 ? round(($items->where('status_pendaftaran', 'lulus')->count() / $total) * 100) : 0,
+        ];
 
+        if ($request->input('per_page') === 'all') {
             return response()->json([
                 'message' => 'Laporan Data Peserta',
-                'data' => $slice,
-                'meta' => [
-                    'current_page' => $page,
-                    'last_page' => max(1, (int) ceil($items->count() / $perPage)),
-                    'per_page' => $perPage,
-                    'total' => $items->count(),
-                ]
+                'data' => $items,
+                'stats' => $stats
             ]);
         }
 
+        $perPage = (int) $request->input('per_page', 20);
+        $page = max(1, (int) $request->input('page', 1));
+        $lastPage = max(1, (int) ceil($total / $perPage));
+        $slice = $items->slice(($page - 1) * $perPage, $perPage)->values();
+
         return response()->json([
             'message' => 'Laporan Data Peserta',
-            'data' => $items
+            'data' => $slice,
+            'meta' => [
+                'current_page' => $page,
+                'last_page' => $lastPage,
+                'per_page' => $perPage,
+                'total' => $total,
+                'from' => $total > 0 ? (($page - 1) * $perPage) + 1 : 0,
+                'to' => min($total, $page * $perPage),
+            ],
+            'stats' => $stats
         ]);
     }
 
