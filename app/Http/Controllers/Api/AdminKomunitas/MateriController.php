@@ -87,15 +87,34 @@ class MateriController extends Controller
         $request->validate([
             'judul_materi' => 'required|string|max:255',
             'tipe_materi' => 'required|in:pdf,video_embed,h5p,scorm',
-            'tautan_atau_berkas_embed' => 'required_if:tipe_materi,video_embed,h5p|nullable|string|max:1000',
+            'tautan_atau_berkas_embed' => 'nullable|string|max:1000',
             'file_pdf' => 'required_if:tipe_materi,pdf|nullable|file|mimes:pdf|max:10240',
             'file_scorm' => 'nullable|file|mimes:zip|max:102400',
+            'file_h5p' => [
+                'nullable',
+                'file',
+                'max:204800',
+                function ($attribute, $value, $fail) {
+                    $ext = strtolower($value->getClientOriginalExtension());
+                    if (!in_array($ext, ['h5p', 'zip'])) {
+                        $fail('Berkas harus memiliki format/ekstensi .h5p');
+                    }
+                }
+            ],
+            'file_video' => 'nullable|file|mimes:mp4,mov,ogg,qt,webm|max:512000',
             'durasi_menit' => 'nullable|integer|min:1',
             'apakah_wajib' => 'nullable',
             'urutan' => [
                 'nullable', 'integer', 'min:1',
                 \Illuminate\Validation\Rule::unique('materi')->where('modul_id', $modul_id)
             ],
+        ], [
+            'file_video.mimes' => 'Format berkas video harus berformat MP4.',
+            'file_video.max' => 'Ukuran berkas video maksimal adalah 500MB.',
+            'file_pdf.mimes' => 'Format berkas dokumen harus berupa PDF.',
+            'file_pdf.max' => 'Ukuran berkas PDF maksimal adalah 10MB.',
+            'file_scorm.max' => 'Ukuran berkas SCORM maksimal adalah 100MB.',
+            'file_h5p.max' => 'Ukuran berkas H5P maksimal adalah 200MB.',
         ]);
 
         $url = '';
@@ -121,6 +140,36 @@ class MateriController extends Controller
                 $url = $raw;
             } else {
                 return response()->json(['message' => 'Silakan unggah berkas ZIP paket SCORM atau masukkan tautan eksternal SCORM.'], 422);
+            }
+        } elseif ($request->tipe_materi === 'h5p') {
+            if ($request->hasFile('file_h5p')) {
+                try {
+                    $h5pResult = (new \App\Services\H5pService())->extractAndGetEntryUrl($request->file('file_h5p'));
+                    $url = $h5pResult['url'];
+                } catch (\Throwable $e) {
+                    return response()->json(['message' => 'Gagal memproses berkas H5P: ' . $e->getMessage()], 422);
+                }
+            } elseif ($request->filled('tautan_atau_berkas_embed')) {
+                $raw = trim($request->tautan_atau_berkas_embed ?: '');
+                if (preg_match('/<iframe\b[^>]*\bsrc=["\']([^"\']+)["\']/i', $raw, $matches)) {
+                    $raw = $matches[1];
+                }
+                $url = $raw;
+            } else {
+                return response()->json(['message' => 'Silakan unggah berkas H5P (.h5p) atau masukkan tautan embed H5P.'], 422);
+            }
+        } elseif ($request->tipe_materi === 'video_embed') {
+            if ($request->hasFile('file_video')) {
+                $path = $request->file('file_video')->store('materi_video', 'public');
+                $url = '/storage/' . $path;
+            } elseif ($request->filled('tautan_atau_berkas_embed')) {
+                $raw = trim($request->tautan_atau_berkas_embed ?: '');
+                if (preg_match('/<iframe\b[^>]*\bsrc=["\']([^"\']+)["\']/i', $raw, $matches)) {
+                    $raw = $matches[1];
+                }
+                $url = $raw;
+            } else {
+                return response()->json(['message' => 'Silakan unggah berkas video MP4 atau masukkan tautan video YouTube.'], 422);
             }
         } else {
             $raw = trim($request->tautan_atau_berkas_embed ?: '');
@@ -204,6 +253,25 @@ class MateriController extends Controller
             'tautan_atau_berkas_embed' => 'nullable|string|max:1000',
             'file_pdf' => 'nullable|file|mimes:pdf|max:10240',
             'file_scorm' => 'nullable|file|mimes:zip|max:102400',
+            'file_h5p' => [
+                'nullable',
+                'file',
+                'max:204800',
+                function ($attribute, $value, $fail) {
+                    $ext = strtolower($value->getClientOriginalExtension());
+                    if (!in_array($ext, ['h5p', 'zip'])) {
+                        $fail('Berkas harus memiliki format/ekstensi .h5p');
+                    }
+                }
+            ],
+            'file_video' => 'nullable|file|mimes:mp4,mov,ogg,qt,webm|max:512000',
+        ], [
+            'file_video.mimes' => 'Format berkas video harus berformat MP4.',
+            'file_video.max' => 'Ukuran berkas video maksimal adalah 500MB.',
+            'file_pdf.mimes' => 'Format berkas dokumen harus berupa PDF.',
+            'file_pdf.max' => 'Ukuran berkas PDF maksimal adalah 10MB.',
+            'file_scorm.max' => 'Ukuran berkas SCORM maksimal adalah 100MB.',
+            'file_h5p.max' => 'Ukuran berkas H5P maksimal adalah 200MB.',
         ]);
 
         $newTipe = $request->input('tipe_materi', $materi->tipe_materi);
@@ -213,6 +281,7 @@ class MateriController extends Controller
         }
 
         $scormService = new \App\Services\ScormService();
+        $h5pService = new \App\Services\H5pService();
 
         if ($request->hasFile('file_pdf')) {
             if ($materi->tipe_materi === 'pdf' && $materi->tautan_atau_berkas) {
@@ -221,6 +290,13 @@ class MateriController extends Controller
             }
             if ($materi->tipe_materi === 'scorm') {
                 $scormService->deleteScormByUrl($materi->tautan_atau_berkas);
+            }
+            if ($materi->tipe_materi === 'h5p') {
+                $h5pService->deleteH5pByUrl($materi->tautan_atau_berkas);
+            }
+            if ($materi->tipe_materi === 'video_embed' && $materi->tautan_atau_berkas && str_contains($materi->tautan_atau_berkas, '/storage/materi_video/')) {
+                $oldPath = str_replace('/storage/', '', $materi->tautan_atau_berkas);
+                \Illuminate\Support\Facades\Storage::disk('public')->delete($oldPath);
             }
             $path = $request->file('file_pdf')->store('materi_pdf', 'public');
             $updateData['tautan_atau_berkas'] = '/storage/' . $path;
@@ -233,6 +309,13 @@ class MateriController extends Controller
             if ($materi->tipe_materi === 'scorm') {
                 $scormService->deleteScormByUrl($materi->tautan_atau_berkas);
             }
+            if ($materi->tipe_materi === 'h5p') {
+                $h5pService->deleteH5pByUrl($materi->tautan_atau_berkas);
+            }
+            if ($materi->tipe_materi === 'video_embed' && $materi->tautan_atau_berkas && str_contains($materi->tautan_atau_berkas, '/storage/materi_video/')) {
+                $oldPath = str_replace('/storage/', '', $materi->tautan_atau_berkas);
+                \Illuminate\Support\Facades\Storage::disk('public')->delete($oldPath);
+            }
             try {
                 $scormResult = $scormService->extractAndGetEntryUrl($request->file('file_scorm'));
                 $updateData['tautan_atau_berkas'] = $scormResult['url'];
@@ -240,6 +323,46 @@ class MateriController extends Controller
             } catch (\Throwable $e) {
                 return response()->json(['message' => 'Gagal memproses paket SCORM: ' . $e->getMessage()], 422);
             }
+        } elseif ($request->hasFile('file_h5p')) {
+            if ($materi->tipe_materi === 'pdf' && $materi->tautan_atau_berkas) {
+                $oldPath = str_replace('/storage/', '', $materi->tautan_atau_berkas);
+                \Illuminate\Support\Facades\Storage::disk('public')->delete($oldPath);
+            }
+            if ($materi->tipe_materi === 'scorm') {
+                $scormService->deleteScormByUrl($materi->tautan_atau_berkas);
+            }
+            if ($materi->tipe_materi === 'h5p') {
+                $h5pService->deleteH5pByUrl($materi->tautan_atau_berkas);
+            }
+            if ($materi->tipe_materi === 'video_embed' && $materi->tautan_atau_berkas && str_contains($materi->tautan_atau_berkas, '/storage/materi_video/')) {
+                $oldPath = str_replace('/storage/', '', $materi->tautan_atau_berkas);
+                \Illuminate\Support\Facades\Storage::disk('public')->delete($oldPath);
+            }
+            try {
+                $h5pResult = $h5pService->extractAndGetEntryUrl($request->file('file_h5p'));
+                $updateData['tautan_atau_berkas'] = $h5pResult['url'];
+                $updateData['tipe_materi'] = 'h5p';
+            } catch (\Throwable $e) {
+                return response()->json(['message' => 'Gagal memproses berkas H5P: ' . $e->getMessage()], 422);
+            }
+        } elseif ($request->hasFile('file_video')) {
+            if ($materi->tipe_materi === 'pdf' && $materi->tautan_atau_berkas) {
+                $oldPath = str_replace('/storage/', '', $materi->tautan_atau_berkas);
+                \Illuminate\Support\Facades\Storage::disk('public')->delete($oldPath);
+            }
+            if ($materi->tipe_materi === 'scorm') {
+                $scormService->deleteScormByUrl($materi->tautan_atau_berkas);
+            }
+            if ($materi->tipe_materi === 'h5p') {
+                $h5pService->deleteH5pByUrl($materi->tautan_atau_berkas);
+            }
+            if ($materi->tipe_materi === 'video_embed' && $materi->tautan_atau_berkas && str_contains($materi->tautan_atau_berkas, '/storage/materi_video/')) {
+                $oldPath = str_replace('/storage/', '', $materi->tautan_atau_berkas);
+                \Illuminate\Support\Facades\Storage::disk('public')->delete($oldPath);
+            }
+            $path = $request->file('file_video')->store('materi_video', 'public');
+            $updateData['tautan_atau_berkas'] = '/storage/' . $path;
+            $updateData['tipe_materi'] = 'video_embed';
         } elseif ($request->has('tautan_atau_berkas_embed') && in_array($newTipe, ['video_embed', 'h5p', 'scorm'])) {
             $raw = trim($request->tautan_atau_berkas_embed ?: '');
             if (preg_match('/<iframe\b[^>]*\bsrc=["\']([^"\']+)["\']/i', $raw, $matches)) {
@@ -247,6 +370,13 @@ class MateriController extends Controller
             }
             if ($materi->tipe_materi === 'scorm' && $materi->tautan_atau_berkas !== $raw) {
                 $scormService->deleteScormByUrl($materi->tautan_atau_berkas);
+            }
+            if ($materi->tipe_materi === 'h5p' && $materi->tautan_atau_berkas !== $raw) {
+                $h5pService->deleteH5pByUrl($materi->tautan_atau_berkas);
+            }
+            if ($materi->tipe_materi === 'video_embed' && $materi->tautan_atau_berkas && str_contains($materi->tautan_atau_berkas, '/storage/materi_video/')) {
+                $oldPath = str_replace('/storage/', '', $materi->tautan_atau_berkas);
+                \Illuminate\Support\Facades\Storage::disk('public')->delete($oldPath);
             }
             $updateData['tautan_atau_berkas'] = $raw;
         }
@@ -294,6 +424,17 @@ class MateriController extends Controller
         // Hapus folder SCORM jika bertipe SCORM lokal
         if ($materi->tipe_materi === 'scorm' && $materi->tautan_atau_berkas) {
             (new \App\Services\ScormService())->deleteScormByUrl($materi->tautan_atau_berkas);
+        }
+
+        // Hapus folder H5P jika bertipe H5P lokal
+        if ($materi->tipe_materi === 'h5p' && $materi->tautan_atau_berkas) {
+            (new \App\Services\H5pService())->deleteH5pByUrl($materi->tautan_atau_berkas);
+        }
+
+        // Hapus berkas fisik jika bertipe Video lokal
+        if ($materi->tipe_materi === 'video_embed' && $materi->tautan_atau_berkas && str_contains($materi->tautan_atau_berkas, '/storage/materi_video/')) {
+            $filePath = str_replace('/storage/', '', $materi->tautan_atau_berkas);
+            \Illuminate\Support\Facades\Storage::disk('public')->delete($filePath);
         }
 
         $pembelajaranId = $modul->pembelajaran_id;

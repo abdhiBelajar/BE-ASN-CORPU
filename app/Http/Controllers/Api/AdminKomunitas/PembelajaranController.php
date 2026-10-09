@@ -257,11 +257,20 @@ class PembelajaranController extends Controller
                 \Illuminate\Support\Facades\Storage::disk('public')->delete($filePath);
             }
 
-            // Hapus file materi PDF jika ada
+            // Hapus file materi jika ada (PDF, SCORM, H5P, Video lokal)
             $modulIds = \App\Models\Modul::where('pembelajaran_id', $pembelajaran->pembelajaran_id)->pluck('modul_id');
-            $materis = \App\Models\Materi::whereIn('modul_id', $modulIds)->where('tipe_materi', 'pdf')->get();
+            $materis = \App\Models\Materi::whereIn('modul_id', $modulIds)->get();
+            $scormService = new \App\Services\ScormService();
+            $h5pService = new \App\Services\H5pService();
             foreach ($materis as $materi) {
-                if ($materi->tautan_atau_berkas) {
+                if ($materi->tipe_materi === 'pdf' && $materi->tautan_atau_berkas) {
+                    $materiFilePath = str_replace('/storage/', '', $materi->tautan_atau_berkas);
+                    \Illuminate\Support\Facades\Storage::disk('public')->delete($materiFilePath);
+                } elseif ($materi->tipe_materi === 'scorm' && $materi->tautan_atau_berkas) {
+                    $scormService->deleteScormByUrl($materi->tautan_atau_berkas);
+                } elseif ($materi->tipe_materi === 'h5p' && $materi->tautan_atau_berkas) {
+                    $h5pService->deleteH5pByUrl($materi->tautan_atau_berkas);
+                } elseif ($materi->tipe_materi === 'video_embed' && $materi->tautan_atau_berkas && str_contains($materi->tautan_atau_berkas, '/storage/materi_video/')) {
                     $materiFilePath = str_replace('/storage/', '', $materi->tautan_atau_berkas);
                     \Illuminate\Support\Facades\Storage::disk('public')->delete($materiFilePath);
                 }

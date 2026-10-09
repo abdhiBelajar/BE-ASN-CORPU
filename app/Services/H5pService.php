@@ -1,0 +1,279 @@
+<?php
+
+namespace App\Services;
+
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+
+class H5pService
+{
+    /**
+     * Ekstrak paket H5P (.h5p) dan hasilkan entry URL player-nya.
+     *
+     * @param UploadedFile $h5pFile
+     * @return array ['url' => string, 'folder_name' => string]
+     * @throws \Exception
+     */
+    public function extractAndGetEntryUrl(UploadedFile $h5pFile): array
+    {
+        $folderName = 'h5p_' . date('Ymd_His') . '_' . Str::random(8);
+        $relativeFolder = 'h5p/' . $folderName;
+        $destPath = Storage::disk('public')->path($relativeFolder);
+
+        if (!File::isDirectory($destPath)) {
+            File::makeDirectory($destPath, 0755, true);
+        }
+
+        $tempZipPath = $h5pFile->getRealPath();
+
+        // 1. Ekstraksi arsip H5P (arsip H5P adalah arsip ZIP)
+        $extracted = false;
+        if (class_exists('ZipArchive')) {
+            $zip = new \ZipArchive();
+            if ($zip->open($tempZipPath) === true) {
+                // Zip Slip Protection
+                for ($i = 0; $i < $zip->numFiles; $i++) {
+                    $entryName = $zip->getNameIndex($i);
+                    if (str_contains($entryName, '../') || str_contains($entryName, '..\\')) {
+                        $zip->close();
+                        $this->cleanupFolder($folderName);
+                        throw new \Exception('Berkas H5P tidak valid: terdeteksi path traversal.');
+                    }
+                }
+                $zip->extractTo($destPath);
+                $zip->close();
+                $extracted = true;
+            }
+        }
+
+        // Fallback jika ZipArchive gagal atau tidak tersedia
+        if (!$extracted) {
+            $escapedZip = escapeshellarg($tempZipPath);
+            $escapedDest = escapeshellarg($destPath);
+            @exec("tar -xf $escapedZip -C $escapedDest", $outputTar, $codeTar);
+            if ($codeTar === 0) {
+                $extracted = true;
+            } else {
+                $psCmd = "powershell -NoProfile -Command \"Expand-Archive -LiteralPath $escapedZip -DestinationPath $escapedDest -Force\"";
+                @exec($psCmd, $outputPs, $codePs);
+                if ($codePs === 0) {
+                    $extracted = true;
+                }
+            }
+        }
+
+        if (!$extracted) {
+            $this->cleanupFolder($folderName);
+            throw new \Exception('Gagal mengekstrak berkas arsip H5P.');
+        }
+
+        // 2. Sanitasi file berbahaya
+        $this->sanitizeExtractedFiles($destPath);
+
+        // 3. Validasi apakah ada file h5p.json
+        if (!File::exists($destPath . '/h5p.json')) {
+            // Cek apakah diekstrak ke dalam subfolder
+            $subDirs = File::directories($destPath);
+            $foundInSub = false;
+            foreach ($subDirs as $sub) {
+                if (File::exists($sub . '/h5p.json')) {
+                    // Pindahkan seluruh isi subfolder ke root destinasi
+                    $files = File::allFiles($sub);
+                    foreach ($files as $f) {
+                        $rel = Str::after($f->getPathname(), $sub . DIRECTORY_SEPARATOR);
+                        $target = $destPath . DIRECTORY_SEPARATOR . $rel;
+                        File::ensureDirectoryExists(dirname($target));
+                        File::move($f->getPathname(), $target);
+                    }
+                    $foundInSub = true;
+                    break;
+                }
+            }
+
+            if (!$foundInSub && !File::exists($destPath . '/h5p.json')) {
+                $this->cleanupFolder($folderName);
+                throw new \Exception('Berkas H5P tidak valid: Berkas metadata h5p.json tidak ditemukan di dalam arsip.');
+            }
+        }
+
+        // 4. Generate file index.html yang memuat player H5P Standalone
+        $indexHtmlContent = $this->generatePlayerHtml();
+        File::put($destPath . '/index.html', $indexHtmlContent);
+
+        $publicUrl = '/storage/' . $relativeFolder . '/index.html';
+
+        return [
+            'url' => str_replace('\\', '/', $publicUrl),
+            'folder_name' => $folderName,
+        ];
+    }
+
+    /**
+     * Hasilkan dokumen HTML untuk memutar H5P
+     */
+    protected function generatePlayerHtml(): string
+    {
+        return <<<'HTML'
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>H5P Player</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/h5p-standalone@3.7.0/dist/styles/h5p.css">
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #0f172a;
+      overflow: auto;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+    #h5p-container {
+      width: 100%;
+      min-height: 100%;
+      box-sizing: border-box;
+      padding: 0;
+      position: relative;
+    }
+    #loading-spinner {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      color: #94a3b8;
+      text-align: center;
+      padding: 20px;
+      font-size: 14px;
+      z-index: 10;
+      transition: opacity 0.25s ease;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="h5p-container">
+    <div id="loading-spinner">Memuat materi interaktif H5P...</div>
+  </div>
+  <script src="https://cdn.jsdelivr.net/npm/h5p-standalone@3.7.0/dist/main.bundle.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      var el = document.getElementById('h5p-container');
+      var loadingEl = document.getElementById('loading-spinner');
+
+      function hideLoading() {
+        if (loadingEl) {
+          loadingEl.style.opacity = '0';
+          setTimeout(function () {
+            if (loadingEl && loadingEl.parentNode) {
+              loadingEl.parentNode.removeChild(loadingEl);
+            }
+          }, 250);
+        }
+      }
+
+      // Deteksi elemen H5P muncul di container
+      if (window.MutationObserver) {
+        var observer = new MutationObserver(function () {
+          if (el.querySelector('iframe') || el.querySelector('.h5p-content') || el.querySelector('.h5p-iframe-wrapper')) {
+            hideLoading();
+            observer.disconnect();
+          }
+        });
+        observer.observe(el, { childList: true, subtree: true });
+      }
+
+      var H5PClass = (window.H5PStandalone && window.H5PStandalone.H5P) || window.H5P;
+
+      if (!H5PClass) {
+        if (loadingEl) {
+          loadingEl.innerHTML = '<span style="color:#f87171;">Gagal menginisialisasi H5P Player. Silakan muat ulang halaman.</span>';
+        }
+        return;
+      }
+
+      var currentDir = window.location.pathname.substring(0, window.location.pathname.lastIndexOf('/'));
+      var options = {
+        h5pJsonPath: currentDir,
+        librariesPath: currentDir,
+        contentJsonPath: currentDir + '/content',
+        frameJs: 'https://cdn.jsdelivr.net/npm/h5p-standalone@3.7.0/dist/frame.bundle.js',
+        frameCss: 'https://cdn.jsdelivr.net/npm/h5p-standalone@3.7.0/dist/styles/h5p.css'
+      };
+
+      new H5PClass(el, options).then(function () {
+        hideLoading();
+        if (window.H5P && window.H5P.externalDispatcher) {
+          window.H5P.externalDispatcher.on('xAPI', function (event) {
+            if (event) {
+              var verb = (event.getVerb && event.getVerb()) || (event.data && event.data.statement && event.data.statement.verb && event.data.statement.verb.id);
+              if (verb === 'completed' || verb === 'passed' || String(verb).indexOf('completed') !== -1 || String(verb).indexOf('passed') !== -1) {
+                window.parent.postMessage({ event: 'h5p-completed' }, '*');
+              }
+            }
+          });
+        }
+      }).catch(function (err) {
+        console.error('Gagal memuat H5P:', err);
+        if (loadingEl) {
+          loadingEl.innerHTML = '<span style="color:#f87171;">Gagal memuat berkas H5P: ' + (err.message || err) + '</span>';
+        }
+      });
+    });
+  </script>
+</body>
+</html>
+HTML;
+    }
+
+    /**
+     * Hapus file berbahaya dari hasil ekstraksi
+     */
+    protected function sanitizeExtractedFiles(string $dir): void
+    {
+        try {
+            $files = File::allFiles($dir);
+            $forbiddenExtensions = ['php', 'phtml', 'php3', 'php4', 'php5', 'php7', 'phps', 'cgi', 'pl', 'exe', 'bat', 'cmd', 'sh'];
+            foreach ($files as $file) {
+                $ext = strtolower($file->getExtension());
+                if (in_array($ext, $forbiddenExtensions)) {
+                    @File::delete($file->getPathname());
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Gagal sanitasi berkas H5P: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Hapus folder H5P dari public storage jika tautannya bertipe lokal
+     */
+    public function deleteH5pByUrl(?string $url): void
+    {
+        if (!$url || !str_contains($url, '/storage/h5p/')) {
+            return;
+        }
+
+        try {
+            if (preg_match('#/storage/h5p/([^/]+)#', $url, $matches)) {
+                $folder = $matches[1];
+                $this->cleanupFolder($folder);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Gagal menghapus folder H5P: ' . $e->getMessage());
+        }
+    }
+
+    public function cleanupFolder(string $folderName): void
+    {
+        $dir = 'h5p/' . $folderName;
+        if (Storage::disk('public')->exists($dir)) {
+            Storage::disk('public')->deleteDirectory($dir);
+        }
+    }
+}
