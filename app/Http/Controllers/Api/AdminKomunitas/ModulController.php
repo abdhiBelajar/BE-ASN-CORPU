@@ -55,7 +55,7 @@ class ModulController extends Controller
             ],
             'info_tatap_muka' => 'nullable|string',
             'thumbnail' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
-            'jp_modul' => 'nullable|numeric|min:0|max:99.99',
+            'jp_modul' => 'nullable|numeric|min:0|max:999.99',
         ], [
             'thumbnail.max' => 'Ukuran thumbnail tidak boleh lebih dari 2MB.',
             'thumbnail.image' => 'File thumbnail harus berupa gambar.',
@@ -144,7 +144,7 @@ class ModulController extends Controller
             ],
             'info_tatap_muka' => 'nullable|string',
             'thumbnail' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
-            'jp_modul' => 'nullable|numeric|min:0|max:99.99',
+            'jp_modul' => 'nullable|numeric|min:0|max:999.99',
         ], [
             'thumbnail.max' => 'Ukuran thumbnail tidak boleh lebih dari 2MB.',
             'thumbnail.image' => 'File thumbnail harus berupa gambar.',
