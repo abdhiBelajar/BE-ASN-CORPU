@@ -14,12 +14,19 @@ class MyCourseController extends Controller
 
         $status = $request->input('status', 'all');
 
-        $userAllPendaftarans = PendaftaranPembelajaran::where('pengguna_id', $user->pengguna_id)->get();
+        $userAllPendaftarans = PendaftaranPembelajaran::where('pengguna_id', $user->pengguna_id)
+            ->where(function($q) {
+                $q->whereNull('status_persetujuan')->orWhere('status_persetujuan', 'disetujui');
+            })
+            ->get();
         foreach ($userAllPendaftarans as $uap) {
             \App\Services\CourseProgressService::syncUserProgress($uap);
         }
 
         $query = PendaftaranPembelajaran::where('pengguna_id', $user->pengguna_id)
+            ->where(function($q) {
+                $q->whereNull('status_persetujuan')->orWhere('status_persetujuan', 'disetujui');
+            })
             ->with(['pembelajaran' => function($q) {
                 $q->withCount('modul')->with('pembelajaranJp');
             }]);
@@ -74,7 +81,11 @@ class MyCourseController extends Controller
         });
 
         // Grouping for frontend "sedang_berjalan", "selesai" stats
-        $allUserPendaftaran = PendaftaranPembelajaran::where('pengguna_id', $user->pengguna_id)->get();
+        $allUserPendaftaran = PendaftaranPembelajaran::where('pengguna_id', $user->pengguna_id)
+            ->where(function($q) {
+                $q->whereNull('status_persetujuan')->orWhere('status_persetujuan', 'disetujui');
+            })
+            ->get();
         $stats = [
             'total' => $allUserPendaftaran->count(),
             'berjalan' => $allUserPendaftaran->whereIn('status_pendaftaran', ['terdaftar', 'sedang_berjalan', 'menunggu_post_test'])->count(),

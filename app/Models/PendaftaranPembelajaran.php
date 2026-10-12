@@ -14,6 +14,21 @@ class PendaftaranPembelajaran extends Model
     
     protected $guarded = [];
 
+    protected $casts = [
+        'disetujui_pada' => 'datetime',
+        'terdaftar_pada' => 'datetime',
+    ];
+
+    public function isDisetujui(): bool
+    {
+        return $this->status_persetujuan === 'disetujui' || is_null($this->status_persetujuan);
+    }
+
+    public function disetujuiOleh()
+    {
+        return $this->belongsTo(Pengguna::class, 'disetujui_oleh_pengguna_id', 'pengguna_id');
+    }
+
     public function pengguna()
     {
         return $this->belongsTo(Pengguna::class, 'pengguna_id', 'pengguna_id');
