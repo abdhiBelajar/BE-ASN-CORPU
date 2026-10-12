@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\AdminBkpsdm\VerifikasiJpController;
 use App\Http\Controllers\Api\AdminBkpsdm\LaporanController;
 use App\Http\Controllers\Api\AdminBkpsdm\PusatBantuanController;
 use App\Http\Controllers\Api\AdminBkpsdm\KategoriKursusController;
+use App\Http\Controllers\Api\AdminBkpsdm\LogAktivitasController;
 
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
 Route::post('/forgot-password/check-nip', [AuthController::class, 'checkNip'])->middleware('throttle:30,1');
@@ -75,6 +76,12 @@ Route::middleware(['auth:sanctum', 'role:admin_bkpsdm'])->prefix('admin-bkpsdm')
     Route::post('/faq', [PusatBantuanController::class, 'storeFaq']);
     Route::put('/faq/{id}', [PusatBantuanController::class, 'updateFaq']);
     Route::delete('/faq/{id}', [PusatBantuanController::class, 'destroyFaq']);
+
+    // Log Aktivitas (Audit Trail)
+    Route::get('/log-aktivitas', [LogAktivitasController::class, 'index']);
+    Route::get('/log-aktivitas/statistik', [LogAktivitasController::class, 'statistik']);
+    Route::get('/log-aktivitas/export', [LogAktivitasController::class, 'export']);
+    Route::get('/log-aktivitas/{id}', [LogAktivitasController::class, 'show']);
 });
 
 // Admin Komunitas Routes

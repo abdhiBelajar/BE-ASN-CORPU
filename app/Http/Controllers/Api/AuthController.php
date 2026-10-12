@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use App\Services\LogAktivitasService;
 
 class AuthController extends Controller
 {
@@ -65,6 +66,16 @@ class AuthController extends Controller
 
         // Cek status akun: jika dinonaktifkan oleh admin, langsung tolak login dengan pemberitahuan jelas
         if ($pengguna && $pengguna->status !== 'aktif') {
+            LogAktivitasService::log([
+                'user'        => $pengguna,
+                'module'      => 'AUTENTIKASI',
+                'action'      => 'LOGIN_GAGAL',
+                'status'      => 'gagal',
+                'severity'    => 'danger',
+                'nip'         => $pengguna->nip,
+                'description' => "Percobaan login ditolak: Akun {$pengguna->nama_lengkap} (NIP: {$pengguna->nip}) dinonaktifkan oleh Administrator BKPSDM",
+            ]);
+
             return response()->json([
                 'status' => 'error',
                 'error_type' => 'account_inactive',
@@ -80,6 +91,15 @@ class AuthController extends Controller
             RateLimiter::hit($throttleKey, $lockoutSeconds);
             $attempts = RateLimiter::attempts($throttleKey);
             $remaining = max(0, $maxAttempts - $attempts);
+
+            LogAktivitasService::log([
+                'module'      => 'AUTENTIKASI',
+                'action'      => 'LOGIN_GAGAL',
+                'status'      => 'gagal',
+                'severity'    => 'warning',
+                'nip'         => $identifier,
+                'description' => "Percobaan login gagal untuk {$identifier} (Kredensial tidak cocok atau akun belum aktivasi)",
+            ]);
 
             if ($remaining === 0) {
                 $seconds = RateLimiter::availableIn($throttleKey);
@@ -101,6 +121,8 @@ class AuthController extends Controller
 
         // Login sukses, bersihkan counter kegagalan
         RateLimiter::clear($throttleKey);
+
+        LogAktivitasService::logAuth('LOGIN', $pengguna, "Pengguna {$pengguna->nama_lengkap} (NIP: {$pengguna->nip}) berhasil masuk sistem");
 
         if ($pengguna->status !== 'aktif') {
             return response()->json(['message' => 'Akun Anda sedang dinonaktifkan. Hubungi administrator BKPSDM.'], 403);
@@ -212,6 +234,10 @@ class AuthController extends Controller
 
     public function logout(Request $request)
     {
+        $user = $request->user();
+        if ($user) {
+            LogAktivitasService::logAuth('LOGOUT', $user, "Pengguna {$user->nama_lengkap} (NIP: {$user->nip}) keluar dari sistem");
+        }
         $request->user()->currentAccessToken()->delete();
 
         return response()->json([
@@ -892,6 +918,8 @@ class AuthController extends Controller
         RateLimiter::clear('login_failed:' . strtolower($pengguna->nip) . '|' . $request->ip());
         RateLimiter::clear('otp_verify_lockout:' . strtolower($pengguna->nip));
         RateLimiter::clear('otp_resend_lockout:' . strtolower($pengguna->nip));
+
+        LogAktivitasService::logAuth('RESET_PASSWORD', $pengguna, "Pengguna {$pengguna->nama_lengkap} (NIP: {$pengguna->nip}) berhasil mengatur kata sandi baru");
 
         return response()->json([
             'message' => 'Kata sandi berhasil dibuat. Silakan masuk dengan kata sandi baru Anda.'

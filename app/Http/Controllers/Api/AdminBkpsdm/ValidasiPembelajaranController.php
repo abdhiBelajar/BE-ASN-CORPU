@@ -78,6 +78,7 @@ class ValidasiPembelajaranController extends Controller
             ]);
 
             // Update status Pembelajaran
+            $statusLama = $pembelajaran->status;
             if ($request->status_validasi === 'disetujui') {
                 $pembelajaran->update([
                     'status' => 'dipublikasikan',
@@ -91,6 +92,17 @@ class ValidasiPembelajaranController extends Controller
                     'status' => 'ditolak'
                 ]);
             }
+
+            \App\Services\LogAktivitasService::log([
+                'module'       => 'APPROVAL_KONTEN',
+                'action'       => $request->status_validasi === 'disetujui' ? 'APPROVE' : 'REJECT',
+                'severity'     => $request->status_validasi === 'disetujui' ? 'info' : 'warning',
+                'description'  => "Admin BKPSDM {$request->status_validasi} pengajuan kursus '{$pembelajaran->judul}'",
+                'subject_type' => \App\Models\Pembelajaran::class,
+                'subject_id'   => $pembelajaran->pembelajaran_id,
+                'old_data'     => ['status' => $statusLama],
+                'new_data'     => ['status' => $pembelajaran->status, 'catatan' => $request->catatan],
+            ]);
 
             return response()->json([
                 'message' => 'Validasi berhasil disimpan',

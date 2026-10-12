@@ -157,6 +157,16 @@ class PenggunaController extends Controller
             $userData['roles'] = $pengguna->roles_list;
             $userData['komunitas_id'] = $request->komunitas_id;
 
+            \App\Services\LogAktivitasService::log([
+                'module'       => 'MANAJEMEN_PENGGUNA',
+                'action'       => 'CREATE',
+                'severity'     => 'info',
+                'description'  => "Admin BKPSDM menambahkan pengguna baru NIP: {$pengguna->nip} ({$pengguna->nama_lengkap})",
+                'subject_type' => \App\Models\Pengguna::class,
+                'subject_id'   => $pengguna->pengguna_id,
+                'new_data'     => $userData,
+            ]);
+
             return response()->json([
                 'message' => 'Pengguna berhasil ditambahkan. Minta pengguna memakai "Lupa Kata Sandi" untuk membuat kata sandi.',
                 'data' => $userData
@@ -256,6 +266,7 @@ class PenggunaController extends Controller
                 }
             }
             
+            $dataLama = $pengguna->only(['nama_lengkap', 'unit_kerja', 'email', 'status', 'peran']);
             $pengguna->save();
         });
 
@@ -263,6 +274,17 @@ class PenggunaController extends Controller
         $userData['roles'] = $pengguna->fresh()->roles_list;
         $ak = \App\Models\AdminKomunitas::where('pengguna_id', $pengguna->pengguna_id)->first();
         $userData['komunitas_id'] = $ak?->komunitas_id;
+
+        \App\Services\LogAktivitasService::log([
+            'module'       => 'MANAJEMEN_PENGGUNA',
+            'action'       => 'UPDATE',
+            'severity'     => 'info',
+            'description'  => "Admin BKPSDM memperbarui data pengguna NIP: {$pengguna->nip} ({$pengguna->nama_lengkap})",
+            'subject_type' => \App\Models\Pengguna::class,
+            'subject_id'   => $pengguna->pengguna_id,
+            'old_data'     => $dataLama ?? null,
+            'new_data'     => $userData,
+        ]);
 
         return response()->json([
             'message' => 'Data pengguna berhasil diubah',
@@ -286,6 +308,15 @@ class PenggunaController extends Controller
         $pengguna = \App\Models\Pengguna::findOrFail($id);
         $pengguna->acakKataSandi()->save();
         $pengguna->tokens()->delete();
+
+        \App\Services\LogAktivitasService::log([
+            'module'       => 'MANAJEMEN_PENGGUNA',
+            'action'       => 'RESET_PASSWORD',
+            'severity'     => 'warning',
+            'description'  => "Admin BKPSDM mereset kata sandi akun NIP: {$pengguna->nip} ({$pengguna->nama_lengkap})",
+            'subject_type' => \App\Models\Pengguna::class,
+            'subject_id'   => $pengguna->pengguna_id,
+        ]);
 
         return response()->json([
             'status' => 'success',
