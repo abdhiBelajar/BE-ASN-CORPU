@@ -28,6 +28,9 @@ Route::get('/sertifikat/validasi/{code}', [\App\Http\Controllers\Api\Certificate
 // Kategori Kursus Publik (Katalog & Filter Pengguna)
 Route::get('/kategori-kursus', [KategoriKursusController::class, 'index']);
 
+// Webview Proxy Endpoint untuk Materi Tautan Web (mengeliminasi batasan X-Frame-Options)
+Route::get('/webview-proxy', [\App\Http\Controllers\Api\WebviewProxyController::class, 'proxy']);
+
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/me', [AuthController::class, 'me']);
     Route::post('/change-password/request-otp', [AuthController::class, 'changePasswordRequestOtp'])->middleware('throttle:6,1');

@@ -86,7 +86,7 @@ class MateriController extends Controller
 
         $request->validate([
             'judul_materi' => 'required|string|max:255',
-            'tipe_materi' => 'required|in:pdf,video_embed,h5p,scorm',
+            'tipe_materi' => 'required|in:pdf,video_embed,h5p,scorm,tautan_web',
             'tautan_atau_berkas_embed' => 'nullable|string|max:1000',
             'file_pdf' => 'required_if:tipe_materi,pdf|nullable|file|mimes:pdf|max:10240',
             'file_scorm' => 'nullable|file|mimes:zip|max:102400',
@@ -171,6 +171,15 @@ class MateriController extends Controller
             } else {
                 return response()->json(['message' => 'Silakan unggah berkas video MP4 atau masukkan tautan video YouTube.'], 422);
             }
+        } elseif ($request->tipe_materi === 'tautan_web') {
+            $raw = trim($request->tautan_atau_berkas_embed ?: '');
+            if (empty($raw)) {
+                return response()->json(['message' => 'Silakan masukkan tautan web materi / artikel.'], 422);
+            }
+            if (!preg_match('/^https?:\/\//i', $raw)) {
+                $raw = 'https://' . $raw;
+            }
+            $url = $raw;
         } else {
             $raw = trim($request->tautan_atau_berkas_embed ?: '');
             // Jika user memasukkan iframe tag lengkap, ekstrak URL src-nya
@@ -243,7 +252,7 @@ class MateriController extends Controller
 
         $request->validate([
             'judul_materi' => 'sometimes|string|max:255',
-            'tipe_materi' => 'sometimes|in:pdf,video_embed,h5p,scorm',
+            'tipe_materi' => 'sometimes|in:pdf,video_embed,h5p,scorm,tautan_web',
             'durasi_menit' => 'sometimes|integer|min:1',
             'apakah_wajib' => 'nullable|in:0,1,true,false',
             'urutan' => [
@@ -363,10 +372,20 @@ class MateriController extends Controller
             $path = $request->file('file_video')->store('materi_video', 'public');
             $updateData['tautan_atau_berkas'] = '/storage/' . $path;
             $updateData['tipe_materi'] = 'video_embed';
-        } elseif ($request->has('tautan_atau_berkas_embed') && in_array($newTipe, ['video_embed', 'h5p', 'scorm'])) {
+        } elseif ($request->has('tautan_atau_berkas_embed') && in_array($newTipe, ['video_embed', 'h5p', 'scorm', 'tautan_web'])) {
             $raw = trim($request->tautan_atau_berkas_embed ?: '');
-            if (preg_match('/<iframe\b[^>]*\bsrc=["\']([^"\']+)["\']/i', $raw, $matches)) {
-                $raw = $matches[1];
+            if ($newTipe === 'tautan_web') {
+                if (!empty($raw) && !preg_match('/^https?:\/\//i', $raw)) {
+                    $raw = 'https://' . $raw;
+                }
+            } else {
+                if (preg_match('/<iframe\b[^>]*\bsrc=["\']([^"\']+)["\']/i', $raw, $matches)) {
+                    $raw = $matches[1];
+                }
+            }
+            if ($materi->tipe_materi === 'pdf' && $materi->tautan_atau_berkas) {
+                $oldPath = str_replace('/storage/', '', $materi->tautan_atau_berkas);
+                \Illuminate\Support\Facades\Storage::disk('public')->delete($oldPath);
             }
             if ($materi->tipe_materi === 'scorm' && $materi->tautan_atau_berkas !== $raw) {
                 $scormService->deleteScormByUrl($materi->tautan_atau_berkas);
@@ -379,6 +398,7 @@ class MateriController extends Controller
                 \Illuminate\Support\Facades\Storage::disk('public')->delete($oldPath);
             }
             $updateData['tautan_atau_berkas'] = $raw;
+            $updateData['tipe_materi'] = $newTipe;
         }
 
         $materi->update($updateData);
