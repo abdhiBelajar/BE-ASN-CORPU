@@ -16,6 +16,10 @@ class Pembelajaran extends Model
     
     protected $guarded = [];
 
+    protected $casts = [
+        'butuh_persetujuan' => 'boolean',
+    ];
+
     protected $appends = ['thumbnail_url'];
 
     public function getThumbnailUrlAttribute()
@@ -102,6 +106,12 @@ class Pembelajaran extends Model
     public function pendaftaran()
     {
         return $this->hasMany(PendaftaranPembelajaran::class, 'pembelajaran_id', 'pembelajaran_id');
+    }
+
+    public function pendaftaranPending()
+    {
+        return $this->hasMany(PendaftaranPembelajaran::class, 'pembelajaran_id', 'pembelajaran_id')
+            ->where('status_persetujuan', 'menunggu');
     }
 
     public function ulasans()

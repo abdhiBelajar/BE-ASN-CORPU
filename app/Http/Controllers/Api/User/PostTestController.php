@@ -21,8 +21,8 @@ class PostTestController extends Controller
             ->where('pembelajaran_id', $id)
             ->first();
 
-        if (!$pendaftaran) {
-            return response()->json(['message' => 'Anda belum terdaftar di pelatihan ini'], 400);
+        if (!$pendaftaran || !$pendaftaran->isDisetujui()) {
+            return response()->json(['message' => 'Akses pelatihan belum disetujui oleh Admin Komunitas.'], 403);
         }
 
         if ($pendaftaran->persentase_progres < 100) {
@@ -89,8 +89,8 @@ class PostTestController extends Controller
             ->where('pembelajaran_id', $id)
             ->first();
 
-        if (!$pendaftaran) {
-            return response()->json(['message' => 'Anda belum terdaftar di pelatihan ini'], 400);
+        if (!$pendaftaran || !$pendaftaran->isDisetujui()) {
+            return response()->json(['message' => 'Akses pelatihan belum disetujui oleh Admin Komunitas.'], 403);
         }
 
         if ($pendaftaran->persentase_progres < 100) {

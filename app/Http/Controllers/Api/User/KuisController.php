@@ -23,8 +23,8 @@ class KuisController extends Controller
             ->where('pembelajaran_id', $id)
             ->first();
 
-        if (!$pendaftaran) {
-            return response()->json(['message' => 'Anda belum terdaftar di pelatihan ini'], 400);
+        if (!$pendaftaran || !$pendaftaran->isDisetujui()) {
+            return response()->json(['message' => 'Akses pelatihan belum disetujui oleh Admin Komunitas.'], 403);
         }
 
         $kuis = Kuis::with('soalKuis')->where('modul_id', $modul_id)->where('kuis_id', $kuis_id)->first();
@@ -135,8 +135,8 @@ class KuisController extends Controller
             ->where('pembelajaran_id', $id)
             ->first();
 
-        if (!$pendaftaran) {
-            return response()->json(['message' => 'Anda belum terdaftar di pelatihan ini'], 400);
+        if (!$pendaftaran || !$pendaftaran->isDisetujui()) {
+            return response()->json(['message' => 'Akses pelatihan belum disetujui oleh Admin Komunitas.'], 403);
         }
 
         $kuis = Kuis::with('soalKuis')->where('modul_id', $modul_id)->where('kuis_id', $kuis_id)->first();

@@ -94,10 +94,12 @@ class KatalogController extends Controller
 
         $pembelajaran = $query->paginate(12);
 
-        // Map to add enrolled status
-        $enrolledIds = PendaftaranPembelajaran::where('pengguna_id', $user->pengguna_id)->pluck('pembelajaran_id')->toArray();
+        // Map to add enrolled status & request access status
+        $userPendaftarans = PendaftaranPembelajaran::where('pengguna_id', $user->pengguna_id)
+            ->get()
+            ->keyBy('pembelajaran_id');
 
-        $items = $pembelajaran->getCollection()->map(function ($item) use ($enrolledIds) {
+        $items = $pembelajaran->getCollection()->map(function ($item) use ($userPendaftarans) {
             $jp = $item->pembelajaranJp->first();
             $isLockedReview = $item->status !== 'dipublikasikan';
             $lockReason = null;
@@ -110,6 +112,11 @@ class KatalogController extends Controller
                     $lockReason = 'Kursus ini sedang dalam pembaruan konten dan menunggu approval Admin BKPSDM';
                 }
             }
+
+            $pendaftaranUser = $userPendaftarans->get($item->pembelajaran_id);
+            $statusPersetujuan = $pendaftaranUser ? ($pendaftaranUser->status_persetujuan ?? 'disetujui') : null;
+            $isEnrolled = $pendaftaranUser && ($statusPersetujuan === 'disetujui' || is_null($pendaftaranUser->status_persetujuan));
+
             return [
                 'id' => $item->pembelajaran_id,
                 'komunitas_id' => $item->komunitas_id,
@@ -122,7 +129,11 @@ class KatalogController extends Controller
                 'description' => $item->deskripsi,
                 'jpl' => $jp ? ($jp->jp_final ?? $jp->jp_dihitung_sistem ?? 0) : 0,
                 'modules' => $item->modul_count,
-                'isEnrolled' => in_array($item->pembelajaran_id, $enrolledIds),
+                'butuh_persetujuan' => (bool) $item->butuh_persetujuan,
+                'isEnrolled' => $isEnrolled,
+                'request_status' => $statusPersetujuan, // 'menunggu' | 'disetujui' | 'ditolak' | null
+                'catatan_request' => $pendaftaranUser?->catatan_request,
+                'catatan_persetujuan' => $pendaftaranUser?->catatan_persetujuan,
                 'status' => $item->status,
                 'is_locked_review' => $isLockedReview,
                 'lock_reason' => $lockReason,
@@ -175,24 +186,54 @@ class KatalogController extends Controller
             }
         }
 
-        $exists = PendaftaranPembelajaran::where('pengguna_id', $user->pengguna_id)
+        $existingPendaftaran = PendaftaranPembelajaran::where('pengguna_id', $user->pengguna_id)
             ->where('pembelajaran_id', $id)
-            ->exists();
+            ->first();
 
-        if ($exists) {
-            return response()->json(['message' => 'Anda sudah terdaftar di pelatihan ini'], 400);
+        if ($existingPendaftaran) {
+            if ($existingPendaftaran->status_persetujuan === 'menunggu') {
+                return response()->json([
+                    'message' => 'Permintaan akses Anda sedang menunggu persetujuan Admin Komunitas.'
+                ], 400);
+            }
+            if ($existingPendaftaran->status_persetujuan === 'disetujui' || is_null($existingPendaftaran->status_persetujuan)) {
+                return response()->json(['message' => 'Anda sudah terdaftar di pelatihan ini'], 400);
+            }
+            // Jika sebelumnya ditolak, izinkan mengajukan ulang (re-apply)
+            if ($existingPendaftaran->status_persetujuan === 'ditolak') {
+                $existingPendaftaran->update([
+                    'status_persetujuan' => 'menunggu',
+                    'catatan_request' => $request->input('catatan_request'),
+                    'catatan_persetujuan' => null,
+                    'terdaftar_pada' => now(),
+                ]);
+                return response()->json([
+                    'message' => 'Permintaan akses berhasil diajukan ulang ke Admin Komunitas.',
+                    'status_persetujuan' => 'menunggu'
+                ]);
+            }
         }
+
+        $butuhPersetujuan = (bool) $pembelajaran->butuh_persetujuan;
+        $statusPersetujuan = $butuhPersetujuan ? 'menunggu' : 'disetujui';
 
         PendaftaranPembelajaran::create([
             'pengguna_id' => $user->pengguna_id,
             'pembelajaran_id' => $id,
             'status_pendaftaran' => 'terdaftar',
+            'status_persetujuan' => $statusPersetujuan,
+            'catatan_request' => $request->input('catatan_request'),
+            'disetujui_pada' => $butuhPersetujuan ? null : now(),
             'persentase_progres' => 0,
             'terdaftar_pada' => now()
         ]);
 
         return response()->json([
-            'message' => 'Berhasil mendaftar ke pelatihan'
+            'message' => $butuhPersetujuan 
+                ? 'Permintaan akses berhasil diajukan. Menunggu persetujuan Admin Komunitas.'
+                : 'Berhasil mendaftar ke pelatihan',
+            'status_persetujuan' => $statusPersetujuan,
+            'butuh_persetujuan' => $butuhPersetujuan
         ]);
     }
 }

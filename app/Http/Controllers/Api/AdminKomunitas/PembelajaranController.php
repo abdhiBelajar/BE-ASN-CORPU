@@ -33,6 +33,8 @@ class PembelajaranController extends Controller
                                 $c->peserta_count = $totalPeserta;
                                 $c->total_peserta = $totalPeserta;
                                 $c->avg_progres = $avgProg;
+                                $c->butuh_persetujuan = (bool) $c->butuh_persetujuan;
+                                $c->pending_request_count = \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $c->pembelajaran_id)->where('status_persetujuan', 'menunggu')->count();
                                 $c->dapat_dikelola = $user->bisaMengelolaPembelajaran($c);
                                 return $c;
                             });
@@ -72,6 +74,7 @@ class PembelajaranController extends Controller
             'capaian_pembelajaran' => 'required|string',
             'nama_narasumber' => 'nullable|string|max:100',
             'nilai_kelulusan' => 'required|numeric|min:0|max:100',
+            'butuh_persetujuan' => 'nullable|boolean',
             'tanggal_mulai' => 'nullable|date',
             'tanggal_selesai' => 'nullable|date|after_or_equal:tanggal_mulai',
             'thumbnail' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
@@ -119,6 +122,7 @@ class PembelajaranController extends Controller
             'capaian_pembelajaran' => $request->capaian_pembelajaran,
             'nama_narasumber' => $request->nama_narasumber,
             'nilai_kelulusan' => $request->nilai_kelulusan,
+            'butuh_persetujuan' => $request->boolean('butuh_persetujuan', false),
             'ringkasan_materi' => $request->ringkasan_materi ?? '-', // Default value, will be updated during approval
             'status' => 'draft',
             'tanggal_mulai' => $request->tanggal_mulai,
@@ -147,6 +151,8 @@ class PembelajaranController extends Controller
             : round($pembelajaran->modul ? $pembelajaran->modul->sum('jp_modul') : 0, 1);
         $pembelajaran->jpl = $calculatedJp > 0 ? $calculatedJp : 2;
         $pembelajaran->dapat_dikelola = $user->bisaMengelolaPembelajaran($pembelajaran);
+        $pembelajaran->butuh_persetujuan = (bool) $pembelajaran->butuh_persetujuan;
+        $pembelajaran->pending_request_count = \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $pembelajaran->pembelajaran_id)->where('status_persetujuan', 'menunggu')->count();
 
         return response()->json([
             'message' => 'Detail pembelajaran berhasil diambil',
@@ -171,6 +177,7 @@ class PembelajaranController extends Controller
             'capaian_pembelajaran' => 'sometimes|string',
             'nama_narasumber' => 'nullable|string|max:100',
             'nilai_kelulusan' => 'sometimes|numeric|min:0|max:100',
+            'butuh_persetujuan' => 'nullable|boolean',
             'ringkasan_materi' => 'nullable|string',
             'tanggal_mulai' => 'nullable|date',
             'tanggal_selesai' => 'nullable|date|after_or_equal:tanggal_mulai',
@@ -185,6 +192,10 @@ class PembelajaranController extends Controller
             'judul_pembelajaran', 'deskripsi', 'kategori_id', 'kategori', 'capaian_pembelajaran',
             'nama_narasumber', 'nilai_kelulusan', 'ringkasan_materi', 'tanggal_mulai', 'tanggal_selesai'
         ]);
+
+        if ($request->has('butuh_persetujuan')) {
+            $updateData['butuh_persetujuan'] = $request->boolean('butuh_persetujuan');
+        }
 
         if ($request->has('kategori_id')) {
             $updateData['kategori_id'] = $request->kategori_id;
@@ -467,6 +478,165 @@ class PembelajaranController extends Controller
                 ],
                 'ulasan' => $formatted
             ]
+        ]);
+    }
+
+    /**
+     * Dapatkan daftar permintaan akses peserta untuk pembelajaran ini
+     */
+    public function getRequestAkses(Request $request, string $id)
+    {
+        $user = $request->user();
+        $pembelajaran = \App\Models\Pembelajaran::findOrFail($id);
+
+        if (!$user->bisaMengelolaKomunitas($pembelajaran->komunitas_id)) {
+            return response()->json(['message' => 'Akses ditolak.'], 403);
+        }
+
+        $query = \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $id)
+            ->with([
+                'pengguna:pengguna_id,nama_lengkap,nip,unit_kerja,jabatan,rumpun_jabatan',
+                'disetujuiOleh:pengguna_id,nama_lengkap,nip'
+            ]);
+
+        if ($request->filled('status') && $request->status !== 'all') {
+            $query->where('status_persetujuan', $request->status);
+        }
+
+        if ($request->filled('search')) {
+            $s = $request->search;
+            $query->whereHas('pengguna', function($q) use ($s) {
+                $q->where('nama_lengkap', 'like', "%{$s}%")
+                  ->orWhere('nip', 'like', "%{$s}%");
+            });
+        }
+
+        $requests = $query->latest('terdaftar_pada')->get();
+
+        $allForCounts = \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $id)->get();
+        $counts = [
+            'total' => $allForCounts->count(),
+            'menunggu' => $allForCounts->where('status_persetujuan', 'menunggu')->count(),
+            'disetujui' => $allForCounts->where('status_persetujuan', 'disetujui')->count(),
+            'ditolak' => $allForCounts->where('status_persetujuan', 'ditolak')->count(),
+        ];
+
+        return response()->json([
+            'message' => 'Daftar permintaan akses berhasil diambil',
+            'counts' => $counts,
+            'data' => $requests
+        ]);
+    }
+
+    /**
+     * Setujui permintaan akses peserta
+     */
+    public function approveRequestAkses(Request $request, string $id, string $pendaftaran_id)
+    {
+        $user = $request->user();
+        $pembelajaran = \App\Models\Pembelajaran::findOrFail($id);
+
+        if (!$user->bisaMengelolaKomunitas($pembelajaran->komunitas_id)) {
+            return response()->json(['message' => 'Akses ditolak.'], 403);
+        }
+
+        $pendaftaran = \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $id)
+            ->with('pengguna')
+            ->findOrFail($pendaftaran_id);
+
+        $pendaftaran->update([
+            'status_persetujuan' => 'disetujui',
+            'catatan_persetujuan' => $request->input('catatan'),
+            'disetujui_oleh_pengguna_id' => $user->pengguna_id,
+            'disetujui_pada' => now(),
+        ]);
+
+        \App\Services\LogAktivitasService::log([
+            'module' => 'PEMBELAJARAN',
+            'action' => 'SETUJUI_AKSES',
+            'description' => "Admin menyetujui permintaan akses peserta {$pendaftaran->pengguna?->nama_lengkap} (NIP: {$pendaftaran->pengguna?->nip}) pada kursus '{$pembelajaran->judul_pembelajaran}'",
+            'subject_type' => 'pendaftaran_pembelajaran',
+            'subject_id' => $pendaftaran->pendaftaran_id,
+        ]);
+
+        return response()->json([
+            'message' => 'Permintaan akses berhasil disetujui. Peserta sekarang dapat mengakses pembelajaran.',
+            'data' => $pendaftaran
+        ]);
+    }
+
+    /**
+     * Tolak permintaan akses peserta
+     */
+    public function rejectRequestAkses(Request $request, string $id, string $pendaftaran_id)
+    {
+        $user = $request->user();
+        $pembelajaran = \App\Models\Pembelajaran::findOrFail($id);
+
+        if (!$user->bisaMengelolaKomunitas($pembelajaran->komunitas_id)) {
+            return response()->json(['message' => 'Akses ditolak.'], 403);
+        }
+
+        $pendaftaran = \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $id)
+            ->with('pengguna')
+            ->findOrFail($pendaftaran_id);
+
+        $request->validate([
+            'catatan' => 'nullable|string|max:500'
+        ]);
+
+        $pendaftaran->update([
+            'status_persetujuan' => 'ditolak',
+            'catatan_persetujuan' => $request->input('catatan', 'Permintaan akses belum disetujui oleh Admin Komunitas.'),
+            'disetujui_oleh_pengguna_id' => $user->pengguna_id,
+            'disetujui_pada' => now(),
+        ]);
+
+        \App\Services\LogAktivitasService::log([
+            'module' => 'PEMBELAJARAN',
+            'action' => 'TOLAK_AKSES',
+            'description' => "Admin menolak permintaan akses peserta {$pendaftaran->pengguna?->nama_lengkap} (NIP: {$pendaftaran->pengguna?->nip}) pada kursus '{$pembelajaran->judul_pembelajaran}'",
+            'subject_type' => 'pendaftaran_pembelajaran',
+            'subject_id' => $pendaftaran->pendaftaran_id,
+        ]);
+
+        return response()->json([
+            'message' => 'Permintaan akses peserta telah ditolak.',
+            'data' => $pendaftaran
+        ]);
+    }
+
+    /**
+     * Setujui seluruh permintaan akses pending sekaligus
+     */
+    public function approveAllRequestAkses(Request $request, string $id)
+    {
+        $user = $request->user();
+        $pembelajaran = \App\Models\Pembelajaran::findOrFail($id);
+
+        if (!$user->bisaMengelolaKomunitas($pembelajaran->komunitas_id)) {
+            return response()->json(['message' => 'Akses ditolak.'], 403);
+        }
+
+        $affected = \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $id)
+            ->where('status_persetujuan', 'menunggu')
+            ->update([
+                'status_persetujuan' => 'disetujui',
+                'disetujui_oleh_pengguna_id' => $user->pengguna_id,
+                'disetujui_pada' => now(),
+            ]);
+
+        \App\Services\LogAktivitasService::log([
+            'module' => 'PEMBELAJARAN',
+            'action' => 'SETUJUI_SEMUA_AKSES',
+            'description' => "Admin menyetujui sekaligus {$affected} permintaan akses pada kursus '{$pembelajaran->judul_pembelajaran}'",
+            'subject_type' => 'pembelajaran',
+            'subject_id' => $pembelajaran->pembelajaran_id,
+        ]);
+
+        return response()->json([
+            'message' => "Berhasil menyetujui {$affected} permintaan akses peserta.",
+            'affected_count' => $affected
         ]);
     }
 }

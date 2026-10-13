@@ -31,8 +31,12 @@ class CourseDetailController extends Controller
             ->where('pembelajaran_id', $id)
             ->first();
 
+        $isApproved = $pendaftaran && ($pendaftaran->status_persetujuan === 'disetujui' || is_null($pendaftaran->status_persetujuan));
+        $isPendingAccess = $pendaftaran && $pendaftaran->status_persetujuan === 'menunggu';
+        $isRejectedAccess = $pendaftaran && $pendaftaran->status_persetujuan === 'ditolak';
+
         $progresMateri = [];
-        if ($pendaftaran) {
+        if ($isApproved) {
             \App\Services\CourseProgressService::syncUserProgress($pendaftaran);
             $pendaftaran->refresh();
             $progresMateri = ProgresMateri::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
@@ -47,25 +51,25 @@ class CourseDetailController extends Controller
 
         // Evaluasi locking silabus
         $isPreviousModulePassed = true;
-        $mappedModul = $pembelajaran->modul->map(function ($m) use ($progresMateri, $pendaftaran, &$isPreviousModulePassed, $isCourseLockedReview) {
-            $isModuleLocked = $isCourseLockedReview || !$isPreviousModulePassed;
+        $mappedModul = $pembelajaran->modul->map(function ($m) use ($progresMateri, $pendaftaran, &$isPreviousModulePassed, $isCourseLockedReview, $isApproved) {
+            $isModuleLocked = $isCourseLockedReview || !$isApproved || !$isPreviousModulePassed;
 
             $isPreviousMateriDone = true;
             $allMateriInThisModulDone = true;
 
-            $materiList = $m->materi->map(function ($mat) use ($progresMateri, $pendaftaran, $isModuleLocked, &$isPreviousMateriDone, &$allMateriInThisModulDone, $isCourseLockedReview) {
+            $materiList = $m->materi->map(function ($mat) use ($progresMateri, $pendaftaran, $isModuleLocked, &$isPreviousMateriDone, &$allMateriInThisModulDone, $isCourseLockedReview, $isApproved) {
                 $isRead = isset($progresMateri[$mat->materi_id]) && $progresMateri[$mat->materi_id] ? true : false;
-                $isOrderLocked = $isModuleLocked || !$isPreviousMateriDone || $isCourseLockedReview;
+                $isOrderLocked = $isModuleLocked || !$isPreviousMateriDone || $isCourseLockedReview || !$isApproved;
 
                 $preTest = $mat->preTest;
                 $isPreTestDone = false;
                 if ($preTest) {
-                    $isPreTestDone = $pendaftaran ? \App\Models\RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
+                    $isPreTestDone = ($pendaftaran && $isApproved) ? \App\Models\RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
                         ->where('kuis_id', $preTest->kuis_id)
                         ->exists() : false;
                 }
 
-                $isContentLocked = $isCourseLockedReview || $isOrderLocked || ($preTest && !$isPreTestDone);
+                $isContentLocked = $isCourseLockedReview || !$isApproved || $isOrderLocked || ($preTest && !$isPreTestDone);
 
                 if (!$isRead) {
                     $isPreviousMateriDone = false;
@@ -76,7 +80,7 @@ class CourseDetailController extends Controller
                     'materi_id' => $mat->materi_id,
                     'judul' => $mat->judul_materi,
                     'tipe' => $mat->tipe_materi,
-                    'tautan' => ($pendaftaran && !$isContentLocked) ? $mat->tautan_atau_berkas : null,
+                    'tautan' => ($isApproved && !$isContentLocked) ? $mat->tautan_atau_berkas : null,
                     'durasi' => $mat->durasi_menit,
                     'is_read' => $isRead,
                     'is_locked' => $isContentLocked,
@@ -85,7 +89,7 @@ class CourseDetailController extends Controller
                         'judul' => $preTest->judul_kuis,
                         'durasi' => $preTest->durasi_menit,
                         'is_completed' => $isPreTestDone,
-                        'is_locked' => $isCourseLockedReview || $isOrderLocked,
+                        'is_locked' => $isCourseLockedReview || !$isApproved || $isOrderLocked,
                         'tipe_soal_list' => $preTest->soalKuis ? $preTest->soalKuis->pluck('tipe_soal')->unique()->values()->all() : []
                     ] : null
                 ];
@@ -94,25 +98,25 @@ class CourseDetailController extends Controller
             $isKuisCompleted = false;
             $isKuisLocked = true;
             if ($m->kuis) {
-                $isKuisCompleted = $pendaftaran ? \App\Models\RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
+                $isKuisCompleted = ($pendaftaran && $isApproved) ? \App\Models\RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
                     ->where('kuis_id', $m->kuis->kuis_id)
                     ->where('apakah_lulus', true)
                     ->exists() : false;
                 
-                // Kuis terbuka hanya jika seluruh materi pada modul ini sudah dibaca
-                $isKuisLocked = $isCourseLockedReview || $isModuleLocked || !$allMateriInThisModulDone;
+                // Kuis terbuka hanya jika seluruh materi pada modul ini sudah dibaca dan akses disetujui
+                $isKuisLocked = $isCourseLockedReview || !$isApproved || $isModuleLocked || !$allMateriInThisModulDone;
             }
 
             $kuisBerbobot = $m->kuisBerbobot ?? ($m->semuaKuis ? $m->semuaKuis->where('tipe_kuis', 'kuis_berbobot')->first() : null);
             $isKuisBerbobotCompleted = false;
             $isKuisBerbobotLocked = true;
             if ($kuisBerbobot) {
-                $isKuisBerbobotCompleted = $pendaftaran ? \App\Models\RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
+                $isKuisBerbobotCompleted = ($pendaftaran && $isApproved) ? \App\Models\RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
                     ->where('kuis_id', $kuisBerbobot->kuis_id)
                     ->where('apakah_lulus', true)
                     ->exists() : false;
                 
-                $isKuisBerbobotLocked = $isCourseLockedReview || $isModuleLocked || !$allMateriInThisModulDone;
+                $isKuisBerbobotLocked = $isCourseLockedReview || !$isApproved || $isModuleLocked || !$allMateriInThisModulDone;
             }
 
             // Status kelulusan modul untuk menentukan apakah modul berikutnya terbuka
@@ -150,6 +154,15 @@ class CourseDetailController extends Controller
             ];
         });
 
+        $lockReason = null;
+        if ($isCourseLockedReview) {
+            $lockReason = 'Materi pembelajaran ini sedang dalam pembaruan dan menunggu persetujuan Admin BKPSDM. Seluruh akses materi sementara terkunci.';
+        } elseif ($isPendingAccess) {
+            $lockReason = 'Permintaan akses pelatihan Anda sedang menunggu persetujuan dari Admin Komunitas. Seluruh materi pembelajaran sementara terkunci.';
+        } elseif ($isRejectedAccess) {
+            $lockReason = 'Permintaan akses pelatihan Anda ditolak oleh Admin Komunitas' . ($pendaftaran->catatan_persetujuan ? ': ' . $pendaftaran->catatan_persetujuan : '.');
+        }
+
         $data = [
             'pembelajaran_id' => $pembelajaran->pembelajaran_id,
             'judul' => $pembelajaran->judul_pembelajaran,
@@ -157,10 +170,13 @@ class CourseDetailController extends Controller
             'kategori_id' => $pembelajaran->kategori_id,
             'kategori' => $pembelajaran->kategori,
             'status' => $pembelajaran->status,
-            'is_locked_review' => $isCourseLockedReview,
-            'lock_reason' => $isCourseLockedReview ? 'Materi pembelajaran ini sedang dalam pembaruan dan menunggu persetujuan Admin BKPSDM. Seluruh akses materi sementara terkunci.' : null,
+            'butuh_persetujuan' => (bool) $pembelajaran->butuh_persetujuan,
+            'is_locked_review' => $isCourseLockedReview || $isPendingAccess || $isRejectedAccess,
+            'lock_reason' => $lockReason,
             'jpl' => $jpDet ? $jpDet->jp_final : 0,
-            'is_enrolled' => $pendaftaran ? true : false,
+            'is_enrolled' => (bool) $isApproved,
+            'status_persetujuan' => $pendaftaran ? $pendaftaran->status_persetujuan : null,
+            'catatan_persetujuan' => $pendaftaran ? $pendaftaran->catatan_persetujuan : null,
             'status_pendaftaran' => $pendaftaran->status_pendaftaran ?? null,
             'progress' => $pendaftaran->persentase_progres ?? 0,
             'modul' => $mappedModul,
@@ -168,7 +184,7 @@ class CourseDetailController extends Controller
                 'post_test_id' => $pembelajaran->postTest->post_test_id,
                 'judul' => 'Post Test Akhir Pelatihan',
                 'durasi' => $pembelajaran->postTest->durasi_menit,
-                'is_locked' => $isCourseLockedReview || (($pendaftaran->persentase_progres ?? 0) < 100)
+                'is_locked' => $isCourseLockedReview || !$isApproved || (($pendaftaran->persentase_progres ?? 0) < 100)
             ] : null
         ];
 
@@ -193,8 +209,8 @@ class CourseDetailController extends Controller
             ->where('pembelajaran_id', $id)
             ->first();
 
-        if (!$pendaftaran) {
-            return response()->json(['message' => 'Anda belum terdaftar di pelatihan ini'], 400);
+        if (!$pendaftaran || !$pendaftaran->isDisetujui()) {
+            return response()->json(['message' => 'Akses materi belum disetujui oleh Admin Komunitas.'], 403);
         }
 
         // Validasi keberadaan materi dan kecocokan pembelajaran

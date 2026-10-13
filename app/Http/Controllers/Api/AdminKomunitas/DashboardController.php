@@ -9,6 +9,7 @@ use App\Models\Pembelajaran;
 use App\Models\PendaftaranPembelajaran;
 use App\Models\Sertifikat;
 use App\Models\RiwayatPostTest;
+use App\Services\LogAktivitasService;
 
 class DashboardController extends Controller
 {
@@ -27,6 +28,9 @@ class DashboardController extends Controller
         $aktif = $pembelajaranList->where('status', 'dipublikasikan')->count();
         $rataProgres = $allPendaftaran->count() > 0 ? round($allPendaftaran->avg('persentase_progres') ?? 0, 1) : 0;
         $sertifikat = Sertifikat::whereIn('pendaftaran_id', $pendaftaranIds)->count();
+        $pendingRequestCount = PendaftaranPembelajaran::whereIn('pembelajaran_id', $pembelajaranIds)
+            ->where('status_persetujuan', 'menunggu')
+            ->count();
 
         // 5 Kursus terbaru dengan data pendaftar & progres riil
         $kursusTerbaru = Pembelajaran::whereIn('komunitas_id', $komunitasIds)
@@ -106,11 +110,216 @@ class DashboardController extends Controller
                     'aktif' => $aktif,
                     'rataProgres' => $rataProgres,
                     'sertifikat' => $sertifikat,
+                    'pendingRequests' => $pendingRequestCount,
                 ],
                 'kursus_terbaru' => $kursusTerbaru,
                 'aktivitas_terkini' => $aktivitas,
                 'tren_penyelesaian' => array_values($tren_penyelesaian)
             ]
+        ]);
+    }
+
+    /**
+     * Dapatkan daftar permintaan akses peserta untuk semua kursus komunitas (dengan pagination maks 10)
+     */
+    public function getRequestAkses(Request $request)
+    {
+        $user = $request->user();
+        $komunitasIds = $user->komunitasKelolaIds();
+
+        $pembelajaranList = Pembelajaran::whereIn('komunitas_id', $komunitasIds)->get();
+        $pembelajaranIds = $pembelajaranList->pluck('pembelajaran_id');
+
+        $query = PendaftaranPembelajaran::whereIn('pembelajaran_id', $pembelajaranIds)
+            ->where(function($q) {
+                $q->whereNotNull('status_persetujuan')
+                  ->orWhereHas('pembelajaran', function($p) {
+                      $p->where('butuh_persetujuan', true);
+                  });
+            })
+            ->with([
+                'pengguna:pengguna_id,nama_lengkap,nip,unit_kerja,jabatan,rumpun_jabatan',
+                'pembelajaran:pembelajaran_id,komunitas_id,judul_pembelajaran,kategori,thumbnail,butuh_persetujuan',
+                'disetujuiOleh:pengguna_id,nama_lengkap,nip'
+            ]);
+
+        // Filter Status
+        if ($request->filled('status') && $request->status !== 'all') {
+            $query->where('status_persetujuan', $request->status);
+        }
+
+        // Filter Spesifik Pembelajaran
+        if ($request->filled('pembelajaran_id') && $request->pembelajaran_id !== 'all') {
+            $query->where('pembelajaran_id', $request->pembelajaran_id);
+        }
+
+        // Filter Pencarian (nama peserta, NIP, judul pembelajaran)
+        if ($request->filled('search')) {
+            $s = trim($request->search);
+            $query->where(function ($q) use ($s) {
+                $q->whereHas('pengguna', function ($qu) use ($s) {
+                    $qu->where('nama_lengkap', 'like', "%{$s}%")
+                      ->orWhere('nip', 'like', "%{$s}%");
+                })->orWhereHas('pembelajaran', function ($qu) use ($s) {
+                    $qu->where('judul_pembelajaran', 'like', "%{$s}%");
+                });
+            });
+        }
+
+        // Hitung total ringkasan untuk filter tab
+        $baseCountQuery = PendaftaranPembelajaran::whereIn('pembelajaran_id', $pembelajaranIds)
+            ->where(function($q) {
+                $q->whereNotNull('status_persetujuan')
+                  ->orWhereHas('pembelajaran', function($p) {
+                      $p->where('butuh_persetujuan', true);
+                  });
+            });
+
+        if ($request->filled('pembelajaran_id') && $request->pembelajaran_id !== 'all') {
+            $baseCountQuery->where('pembelajaran_id', $request->pembelajaran_id);
+        }
+
+        $allDataCounts = (clone $baseCountQuery)->get(['status_persetujuan']);
+        $counts = [
+            'total' => $allDataCounts->count(),
+            'menunggu' => $allDataCounts->where('status_persetujuan', 'menunggu')->count(),
+            'disetujui' => $allDataCounts->where('status_persetujuan', 'disetujui')->count(),
+            'ditolak' => $allDataCounts->where('status_persetujuan', 'ditolak')->count(),
+        ];
+
+        // Pagination: Batasan maksimal 10 per halaman sesuai request user
+        $perPage = 10;
+        $paginated = $query->latest('terdaftar_pada')->paginate($perPage);
+
+        return response()->json([
+            'message' => 'Daftar permintaan akses berhasil diambil',
+            'counts' => $counts,
+            'kursus_options' => $pembelajaranList->where('butuh_persetujuan', true)->values()->map(function($p) {
+                return [
+                    'pembelajaran_id' => $p->pembelajaran_id,
+                    'judul_pembelajaran' => $p->judul_pembelajaran,
+                ];
+            }),
+            'data' => $paginated->items(),
+            'pagination' => [
+                'current_page' => $paginated->currentPage(),
+                'last_page' => $paginated->lastPage(),
+                'per_page' => $paginated->perPage(),
+                'total' => $paginated->total(),
+                'from' => $paginated->firstItem() ?? 0,
+                'to' => $paginated->lastItem() ?? 0,
+            ]
+        ]);
+    }
+
+    /**
+     * Setujui permintaan akses peserta langsung dari dashboard
+     */
+    public function approveRequestAkses(Request $request, string $pendaftaran_id)
+    {
+        $user = $request->user();
+        $pendaftaran = PendaftaranPembelajaran::with(['pengguna', 'pembelajaran'])->findOrFail($pendaftaran_id);
+
+        if (!$user->bisaMengelolaKomunitas($pendaftaran->pembelajaran->komunitas_id)) {
+            return response()->json(['message' => 'Akses ditolak.'], 403);
+        }
+
+        $pendaftaran->update([
+            'status_persetujuan' => 'disetujui',
+            'catatan_persetujuan' => $request->input('catatan'),
+            'disetujui_oleh_pengguna_id' => $user->pengguna_id,
+            'disetujui_pada' => now(),
+        ]);
+
+        LogAktivitasService::log([
+            'module' => 'PEMBELAJARAN',
+            'action' => 'SETUJUI_AKSES',
+            'description' => "Admin menyetujui permintaan akses peserta {$pendaftaran->pengguna?->nama_lengkap} (NIP: {$pendaftaran->pengguna?->nip}) pada kursus '{$pendaftaran->pembelajaran?->judul_pembelajaran}'",
+            'subject_type' => 'pendaftaran_pembelajaran',
+            'subject_id' => $pendaftaran->pendaftaran_id,
+        ]);
+
+        return response()->json([
+            'message' => 'Permintaan akses berhasil disetujui.',
+            'data' => $pendaftaran
+        ]);
+    }
+
+    /**
+     * Tolak permintaan akses peserta langsung dari dashboard
+     */
+    public function rejectRequestAkses(Request $request, string $pendaftaran_id)
+    {
+        $user = $request->user();
+        $pendaftaran = PendaftaranPembelajaran::with(['pengguna', 'pembelajaran'])->findOrFail($pendaftaran_id);
+
+        if (!$user->bisaMengelolaKomunitas($pendaftaran->pembelajaran->komunitas_id)) {
+            return response()->json(['message' => 'Akses ditolak.'], 403);
+        }
+
+        $catatan = trim($request->input('catatan', ''));
+        if (empty($catatan)) {
+            return response()->json(['message' => 'Harap berikan alasan penolakan untuk peserta.'], 422);
+        }
+
+        $pendaftaran->update([
+            'status_persetujuan' => 'ditolak',
+            'catatan_persetujuan' => $catatan,
+            'disetujui_oleh_pengguna_id' => $user->pengguna_id,
+            'disetujui_pada' => now(),
+        ]);
+
+        LogAktivitasService::log([
+            'module' => 'PEMBELAJARAN',
+            'action' => 'TOLAK_AKSES',
+            'description' => "Admin menolak permintaan akses peserta {$pendaftaran->pengguna?->nama_lengkap} (NIP: {$pendaftaran->pengguna?->nip}) pada kursus '{$pendaftaran->pembelajaran?->judul_pembelajaran}' dengan alasan: {$catatan}",
+            'subject_type' => 'pendaftaran_pembelajaran',
+            'subject_id' => $pendaftaran->pendaftaran_id,
+        ]);
+
+        return response()->json([
+            'message' => 'Permintaan akses berhasil ditolak.',
+            'data' => $pendaftaran
+        ]);
+    }
+
+    /**
+     * Setujui semua permintaan akses yang sedang menunggu
+     */
+    public function approveAllRequestAkses(Request $request)
+    {
+        $user = $request->user();
+        $komunitasIds = $user->komunitasKelolaIds();
+        $pembelajaranIds = Pembelajaran::whereIn('komunitas_id', $komunitasIds)->pluck('pembelajaran_id');
+
+        $query = PendaftaranPembelajaran::whereIn('pembelajaran_id', $pembelajaranIds)
+            ->where('status_persetujuan', 'menunggu');
+
+        if ($request->filled('pembelajaran_id') && $request->pembelajaran_id !== 'all') {
+            $query->where('pembelajaran_id', $request->pembelajaran_id);
+        }
+
+        $count = $query->count();
+        if ($count === 0) {
+            return response()->json(['message' => 'Tidak ada permintaan akses yang sedang menunggu.'], 200);
+        }
+
+        $query->update([
+            'status_persetujuan' => 'disetujui',
+            'disetujui_oleh_pengguna_id' => $user->pengguna_id,
+            'disetujui_pada' => now(),
+        ]);
+
+        LogAktivitasService::log([
+            'module' => 'PEMBELAJARAN',
+            'action' => 'SETUJUI_SEMUA_AKSES',
+            'description' => "Admin menyetujui sekaligus {$count} permintaan akses peserta di komunitas.",
+            'subject_type' => 'pendaftaran_pembelajaran',
+        ]);
+
+        return response()->json([
+            'message' => "Berhasil menyetujui {$count} permintaan akses peserta.",
+            'count' => $count
         ]);
     }
 }

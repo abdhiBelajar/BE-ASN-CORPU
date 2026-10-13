@@ -89,8 +89,12 @@ Route::middleware(['auth:sanctum', 'role:admin_bkpsdm'])->prefix('admin-bkpsdm')
 
 // Admin Komunitas Routes
 Route::middleware(['auth:sanctum', 'role:admin_komunitas'])->prefix('admin-komunitas')->group(function () {
-    // Dashboard
+    // Dashboard & Request Akses Komunitas
     Route::get('/dashboard', [\App\Http\Controllers\Api\AdminKomunitas\DashboardController::class, 'index']);
+    Route::get('/request-akses', [\App\Http\Controllers\Api\AdminKomunitas\DashboardController::class, 'getRequestAkses']);
+    Route::post('/request-akses/approve-all', [\App\Http\Controllers\Api\AdminKomunitas\DashboardController::class, 'approveAllRequestAkses']);
+    Route::post('/request-akses/{pendaftaran_id}/approve', [\App\Http\Controllers\Api\AdminKomunitas\DashboardController::class, 'approveRequestAkses']);
+    Route::post('/request-akses/{pendaftaran_id}/reject', [\App\Http\Controllers\Api\AdminKomunitas\DashboardController::class, 'rejectRequestAkses']);
 
     // Pembelajaran
     Route::get('/pembelajaran/{id}/ulasan', [\App\Http\Controllers\Api\AdminKomunitas\PembelajaranController::class, 'getUlasan']);
@@ -99,6 +103,12 @@ Route::middleware(['auth:sanctum', 'role:admin_komunitas'])->prefix('admin-komun
     Route::apiResource('/pembelajaran', \App\Http\Controllers\Api\AdminKomunitas\PembelajaranController::class);
     Route::post('/pembelajaran/{id}/ajukan-approval', [\App\Http\Controllers\Api\AdminKomunitas\PembelajaranController::class, 'ajukanApproval']);
     Route::get('/komunitas-saya', [\App\Http\Controllers\Api\AdminKomunitas\PembelajaranController::class, 'myKomunitas']);
+
+    // Request Akses Peserta
+    Route::get('/pembelajaran/{id}/request-akses', [\App\Http\Controllers\Api\AdminKomunitas\PembelajaranController::class, 'getRequestAkses']);
+    Route::post('/pembelajaran/{id}/request-akses/approve-all', [\App\Http\Controllers\Api\AdminKomunitas\PembelajaranController::class, 'approveAllRequestAkses']);
+    Route::post('/pembelajaran/{id}/request-akses/{pendaftaran_id}/approve', [\App\Http\Controllers\Api\AdminKomunitas\PembelajaranController::class, 'approveRequestAkses']);
+    Route::post('/pembelajaran/{id}/request-akses/{pendaftaran_id}/reject', [\App\Http\Controllers\Api\AdminKomunitas\PembelajaranController::class, 'rejectRequestAkses']);
 
     // Modul & Materi
     Route::post('/modul/{id}', [\App\Http\Controllers\Api\AdminKomunitas\ModulController::class, 'update']);

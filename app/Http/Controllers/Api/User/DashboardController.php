@@ -33,8 +33,11 @@ class DashboardController extends Controller
         }
         $penggunaId = $user->pengguna_id;
 
-        // Semua pendaftaran user ini
+        // Semua pendaftaran user ini yang disetujui
         $pendaftaran = PendaftaranPembelajaran::where('pengguna_id', $penggunaId)
+            ->where(function($q) {
+                $q->whereNull('status_persetujuan')->orWhere('status_persetujuan', 'disetujui');
+            })
             ->with(['pembelajaran' => function($q) {
                 $q->withCount('modul')->with('pembelajaranJp');
             }])
@@ -47,6 +50,9 @@ class DashboardController extends Controller
 
         // Ambil ulang data pendaftaran setelah sinkronisasi
         $pendaftaran = PendaftaranPembelajaran::where('pengguna_id', $penggunaId)
+            ->where(function($q) {
+                $q->whereNull('status_persetujuan')->orWhere('status_persetujuan', 'disetujui');
+            })
             ->with(['pembelajaran' => function($q) {
                 $q->withCount('modul')->with('pembelajaranJp');
             }])
