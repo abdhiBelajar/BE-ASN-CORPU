@@ -24,7 +24,7 @@ class CertificateService
      * Format: 800/{NOMOR URUT}/{ANGKA ROMAWI BULAN}/BKPSDM/{TAHUN}
      * Menjamin 1 orang menyelesaikan 2 atau lebih pelatihan akan selalu mendapatkan nomor sertifikat yang berbeda dan berurutan.
      */
-    public function generateNomorSertifikat(?Carbon $date = null): string
+    public function generateNomorSertifikat(?Carbon $date = null, int $offset = 0): string
     {
         $date = $date ?: Carbon::now();
         $year = $date->year;
@@ -46,8 +46,8 @@ class CertificateService
             }
         }
 
-        // Tentukan nomor awal berikutnya (mengambil angka tertinggi + 1 atau count + 1)
-        $nextSeq = max($maxNumber + 1, $existingNomor->count() + 1);
+        // Tentukan nomor awal berikutnya (mengambil angka tertinggi + 1 atau count + 1) + offset opsional jika retry
+        $nextSeq = max($maxNumber + 1, $existingNomor->count() + 1) + $offset;
 
         // 2. Loop verifikasi untuk memastikan nomor sertifikat benar-benar UNIK di database
         do {
@@ -93,6 +93,23 @@ class CertificateService
     }
 
     /**
+     * Ambil logo KPK dalam format base64 untuk disisipkan ke sertifikat
+     */
+    public function getKpkLogoBase64(): string
+    {
+        $path = public_path('images/kpk_logo.png');
+        if (!file_exists($path)) {
+            $path = base_path('../KPK Logo.png');
+        }
+
+        if (file_exists($path)) {
+            return 'data:image/png;base64,' . base64_encode(file_get_contents($path));
+        }
+
+        return '';
+    }
+
+    /**
      * Ambil background sertifikat beresolusi tinggi dalam format base64
      */
     public function getBackgroundBase64(): string
@@ -127,11 +144,20 @@ class CertificateService
      */
     public function renderPdf(Sertifikat $sertifikat)
     {
-        $sertifikat->loadMissing(['pendaftaran.pembelajaran.pembelajaranJp', 'pendaftaran.pengguna']);
+        $sertifikat->loadMissing([
+            'pendaftaran.pembelajaran.pembelajaranJp',
+            'pendaftaran.pembelajaran.komunitas',
+            'pendaftaran.pembelajaran.kategoriKursus',
+            'pendaftaran.pengguna'
+        ]);
 
         $pembelajaran = $sertifikat->pendaftaran ? $sertifikat->pendaftaran->pembelajaran : null;
         $pengguna = $sertifikat->pendaftaran ? $sertifikat->pendaftaran->pengguna : null;
         $jpDet = $pembelajaran && $pembelajaran->pembelajaranJp ? $pembelajaran->pembelajaranJp->first() : null;
+
+        // Cek apakah kursus ini milik KPK di Komunitas UMUM
+        $isKpk = $pembelajaran ? $pembelajaran->isKpkCourse() : false;
+        $kpkLogo = $isKpk ? $this->getKpkLogoBase64() : null;
 
         // Pastikan verification_code ada
         if (empty($sertifikat->verification_code)) {
@@ -146,6 +172,8 @@ class CertificateService
         $tanggalTerbitFormatted = $tglTerbit->translatedFormat('d F Y');
 
         $data = [
+            'isKpk' => $isKpk,
+            'kpkLogo' => $kpkLogo,
             'backgroundImage' => $this->getBackgroundBase64(),
             'ttdImage' => $this->getTtdBase64(),
             'qrCode' => $this->getQrCodeDataUri($sertifikat->verification_code),

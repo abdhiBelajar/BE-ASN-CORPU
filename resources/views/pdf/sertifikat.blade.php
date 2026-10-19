@@ -41,6 +41,18 @@
             height: 210mm;
             z-index: 10;
         }
+        .kpk-logo-slot {
+            position: absolute;
+            top: 18.3mm;
+            left: 61.5mm;
+            height: 15.5mm;
+            z-index: 15;
+        }
+        .kpk-logo-slot img {
+            height: 15.5mm;
+            width: auto;
+            display: block;
+        }
         .main-text-area {
             position: absolute;
             top: 27.5mm;
@@ -145,6 +157,12 @@
     @endif
 
     <div class="content-layer">
+        @if (!empty($isKpk) && !empty($kpkLogo))
+            <div class="kpk-logo-slot">
+                <img src="{{ $kpkLogo }}" alt="Logo Komisi Pemberantasan Korupsi">
+            </div>
+        @endif
+
         <div class="main-text-area">
             <h1 class="cert-title">SERTIFIKAT</h1>
             <div class="cert-number">NO : {{ $nomorSertifikat }}</div>

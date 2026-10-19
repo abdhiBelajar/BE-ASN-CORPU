@@ -84,7 +84,27 @@ class SertifikatController extends Controller
             ->first();
 
         if (!$sertifikat) {
-            return response()->json(['message' => 'Sertifikat tidak ditemukan atau Anda tidak memiliki akses'], 404);
+            $pendaftaran = \App\Models\PendaftaranPembelajaran::where('pengguna_id', $user->pengguna_id)
+                ->where('pembelajaran_id', $pembelajaranId)
+                ->where('status_pendaftaran', 'lulus')
+                ->first();
+
+            if ($pendaftaran) {
+                $certService = app(\App\Services\CertificateService::class);
+                $sertifikat = Sertifikat::firstOrCreate([
+                    'pendaftaran_id' => $pendaftaran->pendaftaran_id
+                ], [
+                    'nomor_sertifikat' => $certService->generateNomorSertifikat(now()),
+                    'verification_code' => $certService->generateVerificationCode(),
+                    'nama_lengkap_snapshot' => $user->nama_lengkap ?? 'Peserta',
+                    'nip_snapshot' => $user->nip ?? '-',
+                    'unit_kerja_snapshot' => $user->unit_kerja ?? 'Pemerintah Kabupaten Buleleng',
+                    'tanggal_terbit' => now(),
+                    'tautan_berkas' => '-'
+                ]);
+            } else {
+                return response()->json(['message' => 'Sertifikat tidak ditemukan atau Anda tidak memiliki akses'], 404);
+            }
         }
 
         return $this->generatePdfResponse($sertifikat);

@@ -19,7 +19,7 @@ class CertificateVerificationController extends Controller
 
         $sertifikat = Sertifikat::where('verification_code', $cleanCode)
             ->orWhere('nomor_sertifikat', $cleanCode)
-            ->with(['pendaftaran.pembelajaran.pembelajaranJp', 'pendaftaran.pengguna'])
+            ->with(['pendaftaran.pembelajaran.pembelajaranJp', 'pendaftaran.pembelajaran.komunitas', 'pendaftaran.pembelajaran.kategoriKursus', 'pendaftaran.pengguna'])
             ->first();
 
         if (!$sertifikat) {
@@ -59,6 +59,7 @@ class CertificateVerificationController extends Controller
         $durasiJpFormatted = (int)$durasiJp == $durasiJp ? (int)$durasiJp : $durasiJp;
 
         $tglTerbit = Carbon::parse($sertifikat->tanggal_terbit)->locale('id');
+        $isKpk = $pembelajaran ? $pembelajaran->isKpkCourse() : false;
 
         return response()->json([
             'is_valid' => true,
@@ -73,6 +74,8 @@ class CertificateVerificationController extends Controller
                 'unit_kerja' => $sertifikat->unit_kerja_snapshot ?: ($pengguna->unit_kerja ?? 'Pemerintah Kabupaten Buleleng'),
                 'judul_pelatihan' => $pembelajaran ? $pembelajaran->judul_pembelajaran : '-',
                 'durasi_jp' => $durasiJpFormatted,
+                'kategori' => $pembelajaran ? ($pembelajaran->kategoriKursus ? $pembelajaran->kategoriKursus->nama_kategori : $pembelajaran->kategori) : '-',
+                'is_kpk' => $isKpk,
                 'tanggal_terbit' => $tglTerbit->translatedFormat('d F Y'),
                 'pejabat_nama' => 'I MADE DWI ADNYANA, S.STP., M.A.P',
                 'pejabat_nip' => '197612281996011001',

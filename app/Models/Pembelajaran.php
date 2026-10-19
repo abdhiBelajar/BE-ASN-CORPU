@@ -70,6 +70,39 @@ class Pembelajaran extends Model
         return $this->belongsTo(Komunitas::class, 'komunitas_id', 'komunitas_id');
     }
 
+    /**
+     * Memeriksa apakah kursus ini merupakan kursus KPK pada Komunitas UMUM.
+     * Syarat:
+     * 1. Berada di Komunitas UMUM (rumpun_jabatan === 'UMUM')
+     * 2. Kategori mengandung kata kunci 'KPK' atau 'Korupsi' atau 'ACLC' (case-insensitive)
+     */
+    public function isKpkCourse(): bool
+    {
+        $komunitas = $this->komunitas;
+        if (!$komunitas && $this->komunitas_id) {
+            $komunitas = Komunitas::find($this->komunitas_id);
+        }
+
+        $isUmum = $komunitas && $komunitas->isUmum();
+        if (!$isUmum) {
+            return false;
+        }
+
+        $namaKategori = '';
+        if ($this->relationLoaded('kategoriKursus') && $this->kategoriKursus) {
+            $namaKategori = $this->kategoriKursus->nama_kategori;
+        } elseif ($this->kategori_id) {
+            $kat = KategoriKursus::find($this->kategori_id);
+            $namaKategori = $kat ? $kat->nama_kategori : '';
+        }
+
+        if (empty($namaKategori)) {
+            $namaKategori = $this->attributes['kategori'] ?? '';
+        }
+
+        return (bool) preg_match('/(kpk|korupsi|aclc)/i', $namaKategori);
+    }
+
     public function perancang()
     {
         return $this->belongsTo(Pengguna::class, 'dirancang_oleh_pengguna_id', 'pengguna_id');

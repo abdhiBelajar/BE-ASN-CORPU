@@ -174,32 +174,57 @@ class PostTestController extends Controller
                 $sertifikatModel = Sertifikat::where('pendaftaran_id', $lockedPendaftaran->pendaftaran_id)->first();
 
                 if (!$sertifikatModel) {
-                    $sertifikatModel = Sertifikat::create([
-                        'pendaftaran_id' => $lockedPendaftaran->pendaftaran_id,
-                        'nomor_sertifikat' => $certService->generateNomorSertifikat(now()),
-                        'verification_code' => $certService->generateVerificationCode(),
-                        'nama_lengkap_snapshot' => $user->nama_lengkap ?? 'Peserta',
-                        'nip_snapshot' => $user->nip ?? '-',
-                        'unit_kerja_snapshot' => $user->unit_kerja ?? 'Pemerintah Kabupaten Buleleng',
-                        'tanggal_terbit' => now(),
-                        'tautan_berkas' => '-'
-                    ]);
+                    $maxAttempts = 5;
+                    for ($attempt = 0; $attempt < $maxAttempts; $attempt++) {
+                        try {
+                            $sertifikatModel = Sertifikat::create([
+                                'pendaftaran_id' => $lockedPendaftaran->pendaftaran_id,
+                                'nomor_sertifikat' => $certService->generateNomorSertifikat(now(), $attempt),
+                                'verification_code' => $certService->generateVerificationCode(),
+                                'nama_lengkap_snapshot' => $user->nama_lengkap ?? 'Peserta',
+                                'nip_snapshot' => $user->nip ?? '-',
+                                'unit_kerja_snapshot' => $user->unit_kerja ?? 'Pemerintah Kabupaten Buleleng',
+                                'tanggal_terbit' => now(),
+                                'tautan_berkas' => '-'
+                            ]);
+                            break; // Sukses dibuat
+                        } catch (\Illuminate\Database\QueryException $e) {
+                            // Cek jika error 1062 (Duplicate entry untuk nomor_sertifikat atau pendaftaran_id)
+                            if ($e->errorInfo[1] == 1062) {
+                                $sertifikatModel = Sertifikat::where('pendaftaran_id', $lockedPendaftaran->pendaftaran_id)->first();
+                                if ($sertifikatModel) {
+                                    break;
+                                }
+                                if ($attempt === $maxAttempts - 1) {
+                                    \Illuminate\Support\Facades\Log::error('Gagal generate nomor sertifikat unik setelah ' . $maxAttempts . ' percobaan: ' . $e->getMessage());
+                                }
+                            } else {
+                                \Illuminate\Support\Facades\Log::error('Database error pada pembuatan sertifikat: ' . $e->getMessage());
+                                break;
+                            }
+                        } catch (\Throwable $e) {
+                            \Illuminate\Support\Facades\Log::error('Error tidak terduga pada pembuatan sertifikat: ' . $e->getMessage());
+                            break;
+                        }
+                    }
                 }
 
                 // Hook sinkronisasi otomatis ke SIMPEG (PRD PST-11)
-                try {
-                    $pembelajaran = $postTest->pembelajaran;
-                    $jpDet = $pembelajaran ? $pembelajaran->pembelajaranJp->first() : null;
-                    $jplVal = $jpDet ? $jpDet->jp_final : 0;
-                    app(\App\Services\SimpegApiService::class)->syncSertifikat(
-                        $user->nip,
-                        $sertifikatModel->nomor_sertifikat,
-                        $pembelajaran ? $pembelajaran->judul_pembelajaran : 'Pelatihan',
-                        $nilaiAkhir,
-                        $jplVal
-                    );
-                } catch (\Throwable $e) {
-                    \Illuminate\Support\Facades\Log::warning('SIMPEG sync warning: ' . $e->getMessage());
+                if ($sertifikatModel) {
+                    try {
+                        $pembelajaran = $postTest->pembelajaran;
+                        $jpDet = $pembelajaran ? $pembelajaran->pembelajaranJp->first() : null;
+                        $jplVal = $jpDet ? $jpDet->jp_final : 0;
+                        app(\App\Services\SimpegApiService::class)->syncSertifikat(
+                            $user->nip,
+                            $sertifikatModel->nomor_sertifikat,
+                            $pembelajaran ? $pembelajaran->judul_pembelajaran : 'Pelatihan',
+                            $nilaiAkhir,
+                            $jplVal
+                        );
+                    } catch (\Throwable $e) {
+                        \Illuminate\Support\Facades\Log::warning('SIMPEG sync warning: ' . $e->getMessage());
+                    }
                 }
             } else {
                 // Jika tidak lulus dan telah mencapai batas maksimal percobaan (PRD 7.3)
@@ -231,6 +256,7 @@ class PostTestController extends Controller
                     'nama_peserta' => $user->nama_lengkap,
                     'nip' => $user->nip,
                     'jpl' => $jpl,
+                    'is_kpk' => $pembelajaran ? $pembelajaran->isKpkCourse() : false,
                     'tanggal' => now()->translatedFormat('d F Y')
                 ];
             }
