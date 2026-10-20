@@ -192,7 +192,7 @@ class AuthController extends Controller
     public function switchRole(Request $request)
     {
         $request->validate([
-            'target_role' => 'required|in:admin_bkpsdm,admin_komunitas,peserta',
+            'target_role' => 'required|in:root,admin_bkpsdm,admin_komunitas,peserta',
         ]);
 
         $user = $request->user();
@@ -225,6 +225,7 @@ class AuthController extends Controller
             'roles' => $allowedRoles,
             'komunitas_id' => $komunitasId,
             'redirect_url' => match ($targetRole) {
+                'root' => '/admin-system',
                 'admin_bkpsdm' => '/admin',
                 'admin_komunitas' => '/admin-komunitas',
                 default => '/',

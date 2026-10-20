@@ -91,8 +91,8 @@ class PenggunaController extends Controller
             'nama_lengkap' => 'required|string|max:200',
             'email' => 'required|email:rfc|unique:pengguna,email',
             'roles' => 'nullable|array|min:1',
-            'roles.*' => 'in:admin_bkpsdm,admin_komunitas,peserta',
-            'peran' => 'nullable|in:admin_bkpsdm,admin_komunitas,peserta',
+            'roles.*' => 'in:root,admin_bkpsdm,admin_komunitas,peserta',
+            'peran' => 'nullable|in:root,admin_bkpsdm,admin_komunitas,peserta',
             'jabatan' => 'nullable|string',
             'rumpun_jabatan' => 'nullable|in:JPT,JA,JF,JP,Pelaksana',
             'unit_kerja' => 'nullable|string|max:200',
@@ -201,8 +201,8 @@ class PenggunaController extends Controller
             'unit_kerja' => 'nullable|string|max:200',
             'email' => ['nullable', 'email:rfc', Rule::unique('pengguna', 'email')->ignore($id, 'pengguna_id')],
             'roles' => 'nullable|array|min:1',
-            'roles.*' => 'in:admin_bkpsdm,admin_komunitas,peserta',
-            'peran' => 'nullable|in:admin_bkpsdm,admin_komunitas,peserta',
+            'roles.*' => 'in:root,admin_bkpsdm,admin_komunitas,peserta',
+            'peran' => 'nullable|in:root,admin_bkpsdm,admin_komunitas,peserta',
             'status' => 'nullable|in:aktif,nonaktif',
             'komunitas_id' => 'nullable|exists:komunitas,komunitas_id'
         ]);

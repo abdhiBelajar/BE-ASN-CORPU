@@ -135,6 +135,12 @@ class Pengguna extends Authenticatable
         return $this->hasMany(\App\Models\Verification::class, 'user_id', 'pengguna_id');
     }
 
+    /** Apakah pengguna ini punya peran root (Admin System). */
+    public function adalahRoot(): bool
+    {
+        return in_array('root', $this->roles_list, true);
+    }
+
     /** Apakah pengguna ini punya peran admin_komunitas (pada tabel pivot ATAU kolom lama). */
     public function adalahAdminKomunitas(): bool
     {

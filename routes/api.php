@@ -12,6 +12,10 @@ use App\Http\Controllers\Api\AdminBkpsdm\LaporanController;
 use App\Http\Controllers\Api\AdminBkpsdm\PusatBantuanController;
 use App\Http\Controllers\Api\AdminBkpsdm\KategoriKursusController;
 use App\Http\Controllers\Api\AdminBkpsdm\LogAktivitasController;
+use App\Http\Controllers\Api\Root\RootDashboardController;
+use App\Http\Controllers\Api\Root\LogAktivitasController as RootLogAktivitasController;
+use App\Http\Controllers\Api\Root\BackupDatabaseController;
+use App\Http\Controllers\Api\Root\EFileController;
 
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
 Route::post('/forgot-password/check-nip', [AuthController::class, 'checkNip'])->middleware('throttle:30,1');
@@ -166,3 +170,33 @@ Route::middleware(['auth:sanctum', 'role:peserta'])->prefix('user')->group(funct
     Route::get('/komunitas', [\App\Http\Controllers\Api\User\KomunitasController::class, 'index']);
     Route::post('/komunitas/{id}/join', [\App\Http\Controllers\Api\User\KomunitasController::class, 'join']);
 });
+
+// Admin System (Root) Routes
+Route::middleware(['auth:sanctum', 'role:root'])->prefix('root')->group(function () {
+    // 1. Dashboard & Server Health
+    Route::get('/dashboard', [RootDashboardController::class, 'index']);
+    Route::get('/health-check', [RootDashboardController::class, 'healthCheck']);
+
+    // 2. Log Aktivitas (Audit Trail Sistem)
+    Route::get('/log-aktivitas', [RootLogAktivitasController::class, 'index']);
+    Route::get('/log-aktivitas/statistik', [RootLogAktivitasController::class, 'statistik']);
+    Route::get('/log-aktivitas/export', [RootLogAktivitasController::class, 'export']);
+    Route::get('/log-aktivitas/{id}', [RootLogAktivitasController::class, 'show']);
+    Route::post('/log-aktivitas/prune', [RootLogAktivitasController::class, 'prune']);
+
+    // 3. Backup Database
+    Route::get('/backup-db', [BackupDatabaseController::class, 'index']);
+    Route::get('/backup-db/info', [BackupDatabaseController::class, 'dbInfo']);
+    Route::post('/backup-db/generate', [BackupDatabaseController::class, 'generate']);
+    Route::get('/backup-db/{id}/download', [BackupDatabaseController::class, 'download']);
+    Route::delete('/backup-db/{id}', [BackupDatabaseController::class, 'destroy']);
+
+    // 4. E-File (Storage Management)
+    Route::get('/e-file/summary', [EFileController::class, 'summary']);
+    Route::get('/e-file/files', [EFileController::class, 'listFiles']);
+    Route::get('/e-file/download', [EFileController::class, 'downloadFile']);
+    Route::get('/e-file/scan-orphans', [EFileController::class, 'scanOrphans']);
+    Route::post('/e-file/clean-orphans', [EFileController::class, 'cleanOrphans']);
+    Route::delete('/e-file/file', [EFileController::class, 'deleteFile']);
+});
+
