@@ -521,7 +521,7 @@ class KomunitasUmumTest extends TestCase
         $resStatus->assertJson(['message' => 'Komunitas Umum utama tidak dapat dinonaktifkan.']);
     }
 
-    public function test_admin_bkpsdm_cannot_assign_admin_komunitas_with_umum_id(): void
+    public function test_admin_bkpsdm_can_assign_admin_komunitas_with_umum_id(): void
     {
         $response = $this->actingAs($this->adminBkpsdm)->postJson('/api/admin-bkpsdm/pengguna', [
             'nip' => '198701012015011003',
@@ -531,9 +531,9 @@ class KomunitasUmumTest extends TestCase
             'komunitas_id' => $this->komunitasUmum->komunitas_id,
         ]);
 
-        $response->assertStatus(422);
-        $response->assertJson([
-            'message' => 'Admin Komunitas otomatis dapat mengelola Komunitas Umum; pilih komunitas rumpun.'
+        $response->assertStatus(201);
+        $this->assertDatabaseHas('admin_komunitas', [
+            'komunitas_id' => $this->komunitasUmum->komunitas_id,
         ]);
     }
 
