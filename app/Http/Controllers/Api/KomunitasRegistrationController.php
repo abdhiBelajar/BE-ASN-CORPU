@@ -5,16 +5,43 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use App\Models\Komunitas;
+use App\Models\MasterNamaKomunitas;
 
 class KomunitasRegistrationController extends Controller
 {
+    /**
+     * Mengambil daftar nama komunitas master yang tersedia (belum diajukan / tidak sedang aktif).
+     * Jika ada pengajuan berstatus 'ditolak' atau dihapus, namanya otomatis tersedia kembali di sini.
+     */
+    public function getAvailableNames()
+    {
+        // Ambil nama-nama komunitas yang sedang berstatus 'menunggu_persetujuan' atau 'aktif'
+        $takenNames = Komunitas::whereIn('status', ['menunggu_persetujuan', 'aktif'])
+            ->whereNull('deleted_at')
+            ->pluck('nama_komunitas')
+            ->map(fn($n) => trim($n))
+            ->toArray();
+
+        // Ambil master nama komunitas yang aktif dan belum terpakai
+        $available = MasterNamaKomunitas::where('is_active', true)
+            ->whereNotIn('nama_komunitas', $takenNames)
+            ->orderBy('nama_komunitas', 'asc')
+            ->get(['id', 'nama_komunitas', 'rumpun_jabatan']);
+
+        return response()->json([
+            'success' => true,
+            'total_available' => $available->count(),
+            'data' => $available
+        ]);
+    }
+
     /**
      * Mendaftarkan komunitas baru dari Form Register Komunitas (Landing Page)
      */
     public function register(Request $request)
     {
         $request->validate([
-            'nama_komunitas' => 'required|string|max:100|unique:komunitas,nama_komunitas',
+            'nama_komunitas' => 'required|string|max:100',
             'nama_ketua'     => 'required|string|max:100',
             'nip_ketua'      => 'required|string|regex:/^[0-9]{18}$/',
             'nama_admin'     => 'required|string|max:100',
@@ -24,8 +51,7 @@ class KomunitasRegistrationController extends Controller
             'deskripsi'      => 'nullable|string|max:500',
             'thumbnail'      => 'required|image|mimes:jpeg,png,jpg,webp|max:2048',
         ], [
-            'nama_komunitas.required' => 'Nama komunitas wajib diisi.',
-            'nama_komunitas.unique'   => 'Nama komunitas ini sudah terdaftar.',
+            'nama_komunitas.required' => 'Nama komunitas wajib dipilih.',
             'nama_ketua.required'     => 'Nama ketua komunitas wajib diisi.',
             'nip_ketua.required'      => 'NIP ketua komunitas wajib diisi.',
             'nip_ketua.regex'         => 'NIP ketua harus berjumlah 18 digit angka.',
@@ -40,6 +66,21 @@ class KomunitasRegistrationController extends Controller
             'thumbnail.max'           => 'Ukuran file thumbnail maksimal 2MB.',
         ]);
 
+        // Pencegahan duplikasi: Cek apakah nama ini sedang menunggu ACC atau sudah aktif
+        $conflict = Komunitas::where('nama_komunitas', trim($request->nama_komunitas))
+            ->whereIn('status', ['menunggu_persetujuan', 'aktif'])
+            ->whereNull('deleted_at')
+            ->first();
+
+        if ($conflict) {
+            $statusLabel = $conflict->status === 'menunggu_persetujuan' 
+                ? 'sedang dalam proses verifikasi (menunggu persetujuan Admin BKPSDM)' 
+                : 'sudah resmi aktif';
+            return response()->json([
+                'message' => "Komunitas dengan nama '{$request->nama_komunitas}' {$statusLabel}. Silakan pilih nama komunitas lain."
+            ], 422);
+        }
+
         $rumpunJabatan = $request->rumpun_jabatan === 'Pelaksana' ? 'JP' : $request->rumpun_jabatan;
 
         $thumbnailPath = null;
@@ -50,7 +91,7 @@ class KomunitasRegistrationController extends Controller
         $userId = $request->user('sanctum')?->pengguna_id;
 
         $komunitas = Komunitas::create([
-            'nama_komunitas'          => $request->nama_komunitas,
+            'nama_komunitas'          => trim($request->nama_komunitas),
             'nama_ketua'              => $request->nama_ketua,
             'nip_ketua'               => $request->nip_ketua,
             'nama_admin'              => $request->nama_admin,

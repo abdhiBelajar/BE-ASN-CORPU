@@ -35,9 +35,14 @@ Route::get('/kategori-kursus', [KategoriKursusController::class, 'index']);
 // Webview Proxy Endpoint untuk Materi Tautan Web (mengeliminasi batasan X-Frame-Options)
 Route::get('/webview-proxy', [\App\Http\Controllers\Api\WebviewProxyController::class, 'proxy']);
 
-// Register Komunitas (Form Pendaftaran Komunitas di Landing Page)
+// Register Komunitas & Master Dropdown
+Route::get('/komunitas/available-names', [\App\Http\Controllers\Api\KomunitasRegistrationController::class, 'getAvailableNames']);
 Route::post('/komunitas/register', [\App\Http\Controllers\Api\KomunitasRegistrationController::class, 'register'])
     ->middleware('throttle:15,1');
+
+// Lookup Data Pegawai untuk Auto-Fill Formulir (NIP ⟷ Nama)
+Route::get('/pegawai/lookup', [\App\Http\Controllers\Api\PegawaiLookupController::class, 'lookup'])
+    ->middleware('throttle:60,1');
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/me', [AuthController::class, 'me']);
