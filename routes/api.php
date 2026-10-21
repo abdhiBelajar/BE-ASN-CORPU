@@ -64,6 +64,8 @@ Route::middleware(['auth:sanctum', 'role:admin_bkpsdm'])->prefix('admin-bkpsdm')
     Route::apiResource('/pengguna', PenggunaController::class);
     
     // Komunitas
+    Route::get('/komunitas/export/pdf', [KomunitasController::class, 'exportPdf']);
+    Route::get('/komunitas/export/excel', [KomunitasController::class, 'exportExcel']);
     Route::post('/komunitas/{id}/approve', [KomunitasController::class, 'approve']);
     Route::post('/komunitas/{id}/reject', [KomunitasController::class, 'reject']);
     Route::post('/komunitas/{id}', [KomunitasController::class, 'update']);
