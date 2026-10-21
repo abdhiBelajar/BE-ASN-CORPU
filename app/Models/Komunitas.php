@@ -63,9 +63,29 @@ class Komunitas extends Model
     }
 
 
+    protected $casts = [
+        'disetujui_pada' => 'datetime',
+        'jumlah_anggota' => 'integer',
+    ];
+
+    public function scopeAktif($query)
+    {
+        return $query->where('status', 'aktif');
+    }
+
+    public function scopeMenungguPersetujuan($query)
+    {
+        return $query->where('status', 'menunggu_persetujuan');
+    }
+
     public function pembuat()
     {
         return $this->belongsTo(Pengguna::class, 'dibuat_oleh_pengguna_id', 'pengguna_id');
+    }
+
+    public function disetujuiOleh()
+    {
+        return $this->belongsTo(Pengguna::class, 'disetujui_oleh_pengguna_id', 'pengguna_id');
     }
 
     public function pembelajaran()

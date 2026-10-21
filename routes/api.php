@@ -35,6 +35,10 @@ Route::get('/kategori-kursus', [KategoriKursusController::class, 'index']);
 // Webview Proxy Endpoint untuk Materi Tautan Web (mengeliminasi batasan X-Frame-Options)
 Route::get('/webview-proxy', [\App\Http\Controllers\Api\WebviewProxyController::class, 'proxy']);
 
+// Register Komunitas (Form Pendaftaran Komunitas di Landing Page)
+Route::post('/komunitas/register', [\App\Http\Controllers\Api\KomunitasRegistrationController::class, 'register'])
+    ->middleware('throttle:15,1');
+
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/me', [AuthController::class, 'me']);
     Route::post('/change-password/request-otp', [AuthController::class, 'changePasswordRequestOtp'])->middleware('throttle:6,1');
@@ -55,6 +59,8 @@ Route::middleware(['auth:sanctum', 'role:admin_bkpsdm'])->prefix('admin-bkpsdm')
     Route::apiResource('/pengguna', PenggunaController::class);
     
     // Komunitas
+    Route::post('/komunitas/{id}/approve', [KomunitasController::class, 'approve']);
+    Route::post('/komunitas/{id}/reject', [KomunitasController::class, 'reject']);
     Route::post('/komunitas/{id}', [KomunitasController::class, 'update']);
     Route::apiResource('/komunitas', KomunitasController::class);
 

@@ -13,9 +13,9 @@ class KomunitasController extends Controller
     {
         $user = $request->user();
 
-        $query = Komunitas::withCount(['pembelajaran', 'anggota']);
+        // Hanya tampilkan komunitas yang sudah disetujui (ACC) oleh Admin BKPSDM
+        $query = Komunitas::where('status', 'aktif')->withCount(['pembelajaran', 'anggota']);
 
-        // Tampilkan semua komunitas yang ada (tidak difilter lagi)
         $komunitas = $query->get();
 
         // Ambil daftar komunitas yang di-join oleh user ini
@@ -38,7 +38,7 @@ class KomunitasController extends Controller
                 // User hanya dapat memilih/join komunitas yang sesuai dengan rumpun jabatannya
                 $canJoin = empty($userRumpun) || ($k->rumpun_jabatan === $userRumpun);
                 $isJoined = in_array($k->komunitas_id, $joinedKomunitasIds);
-                $members = $k->anggota_count;
+                $members = max((int)$k->anggota_count, (int)($k->jumlah_anggota ?? 0));
             }
 
             return [
@@ -46,6 +46,10 @@ class KomunitasController extends Controller
                 'title' => $k->nama_komunitas,
                 'description' => $k->deskripsi,
                 'category' => $k->rumpun_jabatan,
+                'nama_ketua' => $k->nama_ketua,
+                'nip_ketua' => $k->nip_ketua,
+                'nama_admin' => $k->nama_admin,
+                'nip_admin' => $k->nip_admin,
                 'courses' => $k->pembelajaran_count,
                 'members' => $members,
                 'is_joined' => $isJoined,

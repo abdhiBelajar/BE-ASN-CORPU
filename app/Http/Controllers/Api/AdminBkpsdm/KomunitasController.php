@@ -61,6 +61,11 @@ class KomunitasController extends Controller
             'nama_komunitas' => 'required|string|max:255|unique:komunitas',
             'deskripsi' => 'nullable|string',
             'rumpun_jabatan' => 'required|in:JPT,JA,JF,JP,Pelaksana,UMUM',
+            'nama_ketua' => 'nullable|string|max:100',
+            'nip_ketua' => 'nullable|string|max:20',
+            'nama_admin' => 'nullable|string|max:100',
+            'nip_admin' => 'nullable|string|max:20',
+            'jumlah_anggota' => 'nullable|integer|min:0',
             'thumbnail' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
         ], [
             'thumbnail.max' => 'Ukuran thumbnail tidak boleh lebih dari 2MB.',
@@ -76,6 +81,11 @@ class KomunitasController extends Controller
 
         $komunitas = \App\Models\Komunitas::create([
             'nama_komunitas' => $request->nama_komunitas,
+            'nama_ketua' => $request->nama_ketua,
+            'nip_ketua' => $request->nip_ketua,
+            'nama_admin' => $request->nama_admin,
+            'nip_admin' => $request->nip_admin,
+            'jumlah_anggota' => (int) ($request->jumlah_anggota ?? 0),
             'deskripsi' => $request->deskripsi,
             'rumpun_jabatan' => $rumpunJabatan,
             'thumbnail' => $thumbnailPath,
@@ -112,7 +122,12 @@ class KomunitasController extends Controller
             'nama_komunitas' => 'nullable|string|max:255|unique:komunitas,nama_komunitas,' . $id . ',komunitas_id',
             'deskripsi' => 'nullable|string',
             'rumpun_jabatan' => 'nullable|in:JPT,JA,JF,JP,Pelaksana,UMUM',
-            'status' => 'nullable|in:aktif,nonaktif',
+            'nama_ketua' => 'nullable|string|max:100',
+            'nip_ketua' => 'nullable|string|max:20',
+            'nama_admin' => 'nullable|string|max:100',
+            'nip_admin' => 'nullable|string|max:20',
+            'jumlah_anggota' => 'nullable|integer|min:0',
+            'status' => 'nullable|in:menunggu_persetujuan,aktif,nonaktif,ditolak',
             'thumbnail' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
         ], [
             'thumbnail.max' => 'Ukuran thumbnail tidak boleh lebih dari 2MB.',
@@ -120,7 +135,8 @@ class KomunitasController extends Controller
         ]);
 
         $data = $request->only([
-            'nama_komunitas', 'deskripsi', 'rumpun_jabatan', 'status'
+            'nama_komunitas', 'deskripsi', 'rumpun_jabatan', 'status',
+            'nama_ketua', 'nip_ketua', 'nama_admin', 'nip_admin', 'jumlah_anggota'
         ]);
 
         if (isset($data['rumpun_jabatan']) && $data['rumpun_jabatan'] === 'Pelaksana') {
@@ -152,6 +168,91 @@ class KomunitasController extends Controller
         return response()->json([
             'message' => 'Komunitas berhasil diupdate',
             'data' => $komunitas
+        ]);
+    }
+
+    /**
+     * Setujui (ACC) komunitas yang didaftarkan.
+     */
+    public function approve(Request $request, string $id)
+    {
+        $komunitas = \App\Models\Komunitas::findOrFail($id);
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($komunitas, $request) {
+            $komunitas->update([
+                'status' => 'aktif',
+                'alasan_penolakan' => null,
+                'disetujui_pada' => now(),
+                'disetujui_oleh_pengguna_id' => $request->user()->pengguna_id
+            ]);
+
+            // Jika ada NIP Admin, sinkronkan peran admin_komunitas
+            if (!empty($komunitas->nip_admin)) {
+                $adminUser = \App\Models\Pengguna::where('nip', $komunitas->nip_admin)->first();
+                if ($adminUser) {
+                    \App\Models\PenggunaPeran::firstOrCreate([
+                        'pengguna_id' => $adminUser->pengguna_id,
+                        'peran' => 'admin_komunitas',
+                        'komunitas_id' => $komunitas->komunitas_id
+                    ]);
+
+                    \App\Models\AdminKomunitas::firstOrCreate([
+                        'pengguna_id' => $adminUser->pengguna_id,
+                        'komunitas_id' => $komunitas->komunitas_id
+                    ]);
+                }
+            }
+        });
+
+        if (class_exists(\App\Services\LogAktivitasService::class)) {
+            \App\Services\LogAktivitasService::log([
+                'module'       => 'MANAJEMEN_KOMUNITAS',
+                'action'       => 'APPROVE',
+                'severity'     => 'info',
+                'description'  => "Admin BKPSDM menyetujui (ACC) komunitas: {$komunitas->nama_komunitas}",
+                'subject_type' => \App\Models\Komunitas::class,
+                'subject_id'   => $komunitas->komunitas_id,
+            ]);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Komunitas berhasil disetujui (ACC) dan langsung aktif di halaman User.',
+            'data' => $komunitas->fresh()
+        ]);
+    }
+
+    /**
+     * Tolak komunitas yang didaftarkan.
+     */
+    public function reject(Request $request, string $id)
+    {
+        $komunitas = \App\Models\Komunitas::findOrFail($id);
+
+        $request->validate([
+            'alasan_penolakan' => 'nullable|string|max:500'
+        ]);
+
+        $komunitas->update([
+            'status' => 'ditolak',
+            'alasan_penolakan' => $request->alasan_penolakan
+        ]);
+
+        if (class_exists(\App\Services\LogAktivitasService::class)) {
+            \App\Services\LogAktivitasService::log([
+                'module'       => 'MANAJEMEN_KOMUNITAS',
+                'action'       => 'REJECT',
+                'severity'     => 'warning',
+                'description'  => "Admin BKPSDM menolak komunitas: {$komunitas->nama_komunitas}. Alasan: {$request->alasan_penolakan}",
+                'subject_type' => \App\Models\Komunitas::class,
+                'subject_id'   => $komunitas->komunitas_id,
+            ]);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Komunitas berhasil ditolak.',
+            'data' => $komunitas->fresh()
         ]);
     }
 
