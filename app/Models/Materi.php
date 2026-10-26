@@ -28,4 +28,23 @@ class Materi extends Model
     {
         return $this->hasOne(Kuis::class, 'materi_id', 'materi_id')->where('tipe_kuis', 'pre_test');
     }
+
+    public function setTautanAtauBerkasAttribute($value)
+    {
+        $clean = trim((string) $value);
+        if ($clean === '/storage/' || $clean === '/storage' || $clean === '') {
+            $this->attributes['tautan_atau_berkas'] = null;
+        } else {
+            $this->attributes['tautan_atau_berkas'] = $clean;
+        }
+    }
+
+    public function getTautanAtauBerkasAttribute($value)
+    {
+        $clean = trim((string) $value);
+        if ($clean === '/storage/' || $clean === '/storage' || $clean === '') {
+            return null;
+        }
+        return $value;
+    }
 }

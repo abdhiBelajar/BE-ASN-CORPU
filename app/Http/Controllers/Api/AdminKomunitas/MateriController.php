@@ -123,6 +123,11 @@ class MateriController extends Controller
                 return response()->json(['message' => 'File PDF wajib diunggah.'], 422);
             }
             $path = $request->file('file_pdf')->store('materi_pdf', 'public');
+            if (!$path) {
+                return response()->json([
+                    'message' => 'Gagal menyimpan berkas PDF ke disk server. Periksa hak akses storage atau batas kapasitas server.'
+                ], 500);
+            }
             $url = '/storage/' . $path;
         } elseif ($request->tipe_materi === 'scorm') {
             if ($request->hasFile('file_scorm')) {
@@ -161,6 +166,11 @@ class MateriController extends Controller
         } elseif ($request->tipe_materi === 'video_embed') {
             if ($request->hasFile('file_video')) {
                 $path = $request->file('file_video')->store('materi_video', 'public');
+                if (!$path) {
+                    return response()->json([
+                        'message' => 'Gagal menyimpan berkas video ke disk server. Periksa hak akses storage atau batas kapasitas server.'
+                    ], 500);
+                }
                 $url = '/storage/' . $path;
             } elseif ($request->filled('tautan_atau_berkas_embed')) {
                 $raw = trim($request->tautan_atau_berkas_embed ?: '');
@@ -308,6 +318,11 @@ class MateriController extends Controller
                 \Illuminate\Support\Facades\Storage::disk('public')->delete($oldPath);
             }
             $path = $request->file('file_pdf')->store('materi_pdf', 'public');
+            if (!$path) {
+                return response()->json([
+                    'message' => 'Gagal memperbarui berkas PDF ke server. Operasi dibatalkan.'
+                ], 500);
+            }
             $updateData['tautan_atau_berkas'] = '/storage/' . $path;
             $updateData['tipe_materi'] = 'pdf';
         } elseif ($request->hasFile('file_scorm')) {
@@ -370,6 +385,11 @@ class MateriController extends Controller
                 \Illuminate\Support\Facades\Storage::disk('public')->delete($oldPath);
             }
             $path = $request->file('file_video')->store('materi_video', 'public');
+            if (!$path) {
+                return response()->json([
+                    'message' => 'Gagal memperbarui berkas video ke server. Operasi dibatalkan.'
+                ], 500);
+            }
             $updateData['tautan_atau_berkas'] = '/storage/' . $path;
             $updateData['tipe_materi'] = 'video_embed';
         } elseif ($request->has('tautan_atau_berkas_embed') && in_array($newTipe, ['video_embed', 'h5p', 'scorm', 'tautan_web'])) {
