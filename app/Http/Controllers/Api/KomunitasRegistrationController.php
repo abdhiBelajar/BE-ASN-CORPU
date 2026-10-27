@@ -4,11 +4,90 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use App\Models\Komunitas;
 use App\Models\MasterNamaKomunitas;
+use App\Models\Pengguna;
+use App\Models\PegawaiSimpeg;
+use App\Services\SimpegApiService;
 
 class KomunitasRegistrationController extends Controller
 {
+    /**
+     * Memvalidasi apakah pegawai dengan NIP terdaftar di database kepegawaian
+     * dan memastikan nama yang diinput sesuai dengan data resmi.
+     */
+    protected function validateAndResolvePegawai(string $nip, string $namaInput, string $roleLabel, string $fieldNip, string $fieldNama): array
+    {
+        $pegawai = null;
+
+        // 1. Cek di tabel pengguna
+        $user = Pengguna::where('nip', $nip)->first();
+        if ($user) {
+            $pegawai = [
+                'nip' => $user->nip,
+                'nama_lengkap' => $user->nama_lengkap,
+                'jabatan' => $user->jabatan,
+                'rumpun_jabatan' => $user->rumpun_jabatan,
+                'unit_kerja' => $user->unit_kerja,
+            ];
+        }
+
+        // 2. Cek di tabel pegawai_simpegs jika belum ditemukan
+        if (!$pegawai) {
+            $simpeg = PegawaiSimpeg::where('nip', $nip)->first();
+            if ($simpeg) {
+                $pegawai = [
+                    'nip' => $simpeg->nip,
+                    'nama_lengkap' => $simpeg->nama_lengkap,
+                    'jabatan' => $simpeg->jabatan,
+                    'rumpun_jabatan' => $simpeg->rumpun_jabatan,
+                    'unit_kerja' => $simpeg->unit_kerja,
+                ];
+            }
+        }
+
+        // 3. Cek via SimpegApiService jika belum ditemukan
+        if (!$pegawai) {
+            try {
+                $service = app(SimpegApiService::class);
+                $apiData = $service->getPegawaiByNip($nip);
+                if ($apiData) {
+                    $pegawai = [
+                        'nip' => $nip,
+                        'nama_lengkap' => $apiData['nama_lengkap'],
+                        'jabatan' => $apiData['jabatan'] ?? null,
+                        'rumpun_jabatan' => $apiData['rumpun_jabatan'] ?? 'JF',
+                        'unit_kerja' => $apiData['unit_kerja'] ?? null,
+                    ];
+                }
+            } catch (\Throwable $e) {}
+        }
+
+        // Jika data pengurus tidak ditemukan sama sekali di database
+        if (!$pegawai || empty($pegawai['nama_lengkap'])) {
+            throw ValidationException::withMessages([
+                $fieldNip => ["Data {$roleLabel} dengan NIP {$nip} tidak terdaftar di database pegawai."],
+            ]);
+        }
+
+        // Periksa kesesuaian nama (normalisasi spasi, gelar, dan case-insensitive)
+        $cleanInput = strtolower(preg_replace('/[^a-zA-Z0-9]/', '', $namaInput));
+        $cleanDb = strtolower(preg_replace('/[^a-zA-Z0-9]/', '', $pegawai['nama_lengkap']));
+
+        $isMatch = ($cleanInput === $cleanDb)
+            || (strlen($cleanInput) >= 4 && str_contains($cleanDb, $cleanInput))
+            || (strlen($cleanDb) >= 4 && str_contains($cleanInput, $cleanDb));
+
+        if (!$isMatch) {
+            throw ValidationException::withMessages([
+                $fieldNama => ["Nama {$roleLabel} ('{$namaInput}') tidak sesuai dengan data di database pegawai ('{$pegawai['nama_lengkap']}')."],
+            ]);
+        }
+
+        return $pegawai;
+    }
+
     /**
      * Mengambil daftar nama komunitas master yang tersedia (belum diajukan / tidak sedang aktif).
      * Jika ada pengajuan berstatus 'ditolak' atau dihapus, namanya otomatis tersedia kembali di sini.
@@ -66,6 +145,23 @@ class KomunitasRegistrationController extends Controller
             'thumbnail.max'           => 'Ukuran file thumbnail maksimal 2MB.',
         ]);
 
+        // Validasi ketat pengurus: Ketua dan Admin wajib terdaftar di database dan namanya sesuai
+        $validKetua = $this->validateAndResolvePegawai(
+            $request->nip_ketua,
+            $request->nama_ketua,
+            'Ketua Komunitas',
+            'nip_ketua',
+            'nama_ketua'
+        );
+
+        $validAdmin = $this->validateAndResolvePegawai(
+            $request->nip_admin,
+            $request->nama_admin,
+            'Admin Komunitas',
+            'nip_admin',
+            'nama_admin'
+        );
+
         // Pencegahan duplikasi: Cek apakah nama ini sedang menunggu ACC atau sudah aktif
         $conflict = Komunitas::where('nama_komunitas', trim($request->nama_komunitas))
             ->whereIn('status', ['menunggu_persetujuan', 'aktif'])
@@ -92,10 +188,10 @@ class KomunitasRegistrationController extends Controller
 
         $komunitas = Komunitas::create([
             'nama_komunitas'          => trim($request->nama_komunitas),
-            'nama_ketua'              => $request->nama_ketua,
-            'nip_ketua'               => $request->nip_ketua,
-            'nama_admin'              => $request->nama_admin,
-            'nip_admin'               => $request->nip_admin,
+            'nama_ketua'              => $validKetua['nama_lengkap'],
+            'nip_ketua'               => $validKetua['nip'],
+            'nama_admin'              => $validAdmin['nama_lengkap'],
+            'nip_admin'               => $validAdmin['nip'],
             'rumpun_jabatan'          => $rumpunJabatan,
             'jumlah_anggota'          => (int) $request->jumlah_anggota,
             'deskripsi'               => $request->deskripsi,

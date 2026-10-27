@@ -197,6 +197,7 @@ class PenggunaController extends Controller
             'roles' => 'nullable|array|min:1',
             'roles.*' => 'in:root,admin_bkpsdm,admin_komunitas,peserta',
             'peran' => 'nullable|in:root,admin_bkpsdm,admin_komunitas,peserta',
+            'rumpun_jabatan' => 'nullable|in:JPT,JA,JF,JP,Pelaksana',
             'status' => 'nullable|in:aktif,nonaktif',
             'komunitas_id' => 'nullable|exists:komunitas,komunitas_id'
         ]);
@@ -245,6 +246,11 @@ class PenggunaController extends Controller
             if ($request->has('email')) {
                 $pengguna->email = $request->email;
             }
+
+            if ($request->has('rumpun_jabatan')) {
+                $rumpun = $request->rumpun_jabatan === 'Pelaksana' ? 'JP' : $request->rumpun_jabatan;
+                $pengguna->rumpun_jabatan = $rumpun;
+            }
             
             if ($request->has('status')) {
                 $statusLama = $pengguna->status;
@@ -254,7 +260,7 @@ class PenggunaController extends Controller
                 }
             }
             
-            $dataLama = $pengguna->only(['nama_lengkap', 'unit_kerja', 'email', 'status', 'peran']);
+            $dataLama = $pengguna->only(['nama_lengkap', 'unit_kerja', 'email', 'status', 'peran', 'rumpun_jabatan']);
             $pengguna->save();
         });
 
