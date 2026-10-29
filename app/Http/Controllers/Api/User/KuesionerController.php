@@ -29,39 +29,7 @@ class KuesionerController extends Controller
             ->orderBy('urutan', 'asc')
             ->get();
 
-        // Jika belum ada kuesioner manual yang dibuat oleh admin komunitas, inisialisasi default
-        if ($kuesioner->isEmpty()) {
-            $defaults = [
-                [
-                    'pembelajaran_id' => $id,
-                    'pertanyaan' => 'Bagaimana tingkat kepuasan Anda terhadap materi pembelajaran yang disajikan?',
-                    'tipe_skala' => 'kepuasan',
-                    'opsi_jawaban' => ['Sangat Puas', 'Puas', 'Cukup Puas', 'Kurang Puas', 'Tidak Puas'],
-                    'urutan' => 1,
-                    'apakah_wajib' => true,
-                ],
-                [
-                    'pembelajaran_id' => $id,
-                    'pertanyaan' => 'Seberapa mudah materi pada kursus ini untuk dipahami dan dipelajari?',
-                    'tipe_skala' => 'pemahaman',
-                    'opsi_jawaban' => ['Sangat Mudah Dipahami', 'Mudah Dipahami', 'Cukup Dipahami', 'Sulit Dipahami', 'Tidak Dapat Dipahami'],
-                    'urutan' => 2,
-                    'apakah_wajib' => true,
-                ],
-                [
-                    'pembelajaran_id' => $id,
-                    'pertanyaan' => 'Seberapa relevan materi ini dalam menunjang tugas dan pengembangan kompetensi Anda?',
-                    'tipe_skala' => 'kepuasan',
-                    'opsi_jawaban' => ['Sangat Relevan', 'Relevan', 'Cukup Relevan', 'Kurang Relevan', 'Tidak Relevan'],
-                    'urutan' => 3,
-                    'apakah_wajib' => true,
-                ],
-            ];
-            foreach ($defaults as $d) {
-                KuesionerPembelajaran::create($d);
-            }
-            $kuesioner = KuesionerPembelajaran::where('pembelajaran_id', $id)->orderBy('urutan', 'asc')->get();
-        }
+        // Tidak ada injeksi kuesioner default dummy
 
         $rawAnswers = JawabanKuesionerPembelajaran::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
             ->whereNotNull('jawaban_terpilih')
@@ -111,7 +79,8 @@ class KuesionerController extends Controller
                 $answeredWajibCount++;
             }
         }
-        $sudahMengisi = (count($wajibIds) > 0 && ($answeredWajibCount >= count($wajibIds)))
+        $sudahMengisi = count($wajibIds) === 0
+            || ($answeredWajibCount >= count($wajibIds))
             || $rawAnswers->count() > 0
             || $ulasan !== null;
 
@@ -139,10 +108,12 @@ class KuesionerController extends Controller
             return response()->json(['message' => 'Anda belum terdaftar pada pelatihan ini.'], 404);
         }
 
+        $hasQuestions = KuesionerPembelajaran::where('pembelajaran_id', $id)->exists();
+
         $request->validate([
-            'jawaban' => 'required|array|min:1',
-            'jawaban.*.kuesioner_id' => 'required|integer',
-            'jawaban.*.jawaban_terpilih' => 'required|string|max:255',
+            'jawaban' => $hasQuestions ? 'required|array|min:1' : 'nullable|array',
+            'jawaban.*.kuesioner_id' => 'required_with:jawaban|integer',
+            'jawaban.*.jawaban_terpilih' => 'required_with:jawaban|string|max:255',
             'rating' => 'nullable|integer|min:1|max:5',
             'ulasan' => 'nullable|string|max:1000',
         ], [
@@ -151,7 +122,7 @@ class KuesionerController extends Controller
         ]);
 
         $kuesionerList = KuesionerPembelajaran::where('pembelajaran_id', $id)->get();
-        $submittedKuesionerIds = collect($request->jawaban)->pluck('kuesioner_id')->toArray();
+        $submittedKuesionerIds = collect($request->jawaban ?? [])->pluck('kuesioner_id')->toArray();
 
         // Validasi butir kuesioner yang wajib diisi
         foreach ($kuesionerList as $k) {
@@ -164,7 +135,8 @@ class KuesionerController extends Controller
 
         DB::beginTransaction();
         try {
-            foreach ($request->jawaban as $item) {
+            if ($request->has('jawaban') && is_array($request->jawaban)) {
+                foreach ($request->jawaban as $item) {
                 JawabanKuesionerPembelajaran::updateOrCreate(
                     [
                         'pendaftaran_id' => $pendaftaran->pendaftaran_id,
@@ -174,6 +146,7 @@ class KuesionerController extends Controller
                         'jawaban_terpilih' => $item['jawaban_terpilih']
                     ]
                 );
+            }
             }
 
             // Simpan atau perbarui rating & pesan ulasan bila disertakan

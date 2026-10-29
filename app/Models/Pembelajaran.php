@@ -71,23 +71,13 @@ class Pembelajaran extends Model
     }
 
     /**
-     * Memeriksa apakah kursus ini merupakan kursus KPK pada Komunitas UMUM.
-     * Syarat:
-     * 1. Berada di Komunitas UMUM (rumpun_jabatan === 'UMUM')
-     * 2. Kategori mengandung kata kunci 'KPK' atau 'Korupsi' atau 'ACLC' (case-insensitive)
+     * Memeriksa apakah kursus ini merupakan kursus KPK.
+     * Syarat / Indikator pengenalan:
+     * 1. Kategori kursus (baik bawaan sistem maupun dibuat manual) mengandung kata kunci 'KPK', 'Korupsi', atau 'ACLC' (case-insensitive).
+     * 2. Atau judul pembelajaran secara spesifik mengandung kata kunci 'KPK' / 'ACLC'.
      */
     public function isKpkCourse(): bool
     {
-        $komunitas = $this->komunitas;
-        if (!$komunitas && $this->komunitas_id) {
-            $komunitas = Komunitas::find($this->komunitas_id);
-        }
-
-        $isUmum = $komunitas && $komunitas->isUmum();
-        if (!$isUmum) {
-            return false;
-        }
-
         $namaKategori = '';
         if ($this->relationLoaded('kategoriKursus') && $this->kategoriKursus) {
             $namaKategori = $this->kategoriKursus->nama_kategori;
@@ -100,7 +90,18 @@ class Pembelajaran extends Model
             $namaKategori = $this->attributes['kategori'] ?? '';
         }
 
-        return (bool) preg_match('/(kpk|korupsi|aclc)/i', $namaKategori);
+        // 1. Kenali kursus KPK dari kata kunci nama kategori (manual maupun sistem)
+        if (!empty($namaKategori) && preg_match('/(kpk|korupsi|aclc)/i', $namaKategori)) {
+            return true;
+        }
+
+        // 2. Fallback: Kenali jika judul pembelajaran secara spesifik menyebutkan KPK / ACLC
+        $judul = $this->judul_pembelajaran ?? '';
+        if (!empty($judul) && preg_match('/\b(kpk|aclc)\b/i', $judul)) {
+            return true;
+        }
+
+        return false;
     }
 
     public function perancang()

@@ -53,14 +53,13 @@ class KuesionerController extends Controller
         }
 
         $request->validate([
-            'soal' => 'required|array|min:1',
+            'soal' => 'nullable|array',
             'soal.*.pertanyaan' => 'required|string|max:1000',
             'soal.*.tipe_skala' => 'required|string|in:kepuasan,pemahaman,kustom',
             'soal.*.opsi_jawaban' => 'required|array|min:2',
             'soal.*.opsi_jawaban.*' => 'required|string|max:255',
             'soal.*.apakah_wajib' => 'nullable|boolean',
         ], [
-            'soal.required' => 'Minimal harus ada 1 pertanyaan kuesioner evaluasi.',
             'soal.*.pertanyaan.required' => 'Setiap butir pertanyaan kuesioner wajib diisi teks pertanyaannya.',
             'soal.*.opsi_jawaban.min' => 'Setiap butir kuesioner minimal memiliki 2 opsi pilihan ganda.',
         ]);
@@ -73,8 +72,9 @@ class KuesionerController extends Controller
                 ->values();
             $existingIds = $existingList->pluck('kuesioner_id')->toArray();
             $keptIds = [];
+            $soalList = $request->soal ?? [];
 
-            foreach ($request->soal as $index => $item) {
+            foreach ($soalList as $index => $item) {
                 $kuesionerId = $item['kuesioner_id'] ?? null;
                 $data = [
                     'pembelajaran_id' => $pembelajaran_id,
