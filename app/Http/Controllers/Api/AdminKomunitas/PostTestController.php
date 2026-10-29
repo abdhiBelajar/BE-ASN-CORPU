@@ -47,7 +47,7 @@ class PostTestController extends Controller
 
         $request->validate([
             'nilai_kelulusan' => 'required|numeric|min:0|max:100',
-            'maks_percobaan' => 'nullable|integer|min:1|max:3',
+            'maks_percobaan' => 'nullable|integer|min:0',
             'acak_soal' => 'nullable|boolean',
             'tampilkan_kunci_setelah' => 'nullable|boolean',
             'durasi_menit' => 'nullable|integer|min:1',
@@ -127,7 +127,7 @@ class PostTestController extends Controller
 
         $request->validate([
             'nilai_kelulusan' => 'sometimes|numeric|min:0|max:100',
-            'maks_percobaan' => 'sometimes|integer|min:1|max:3',
+            'maks_percobaan' => 'nullable|integer|min:0',
             'acak_soal' => 'sometimes|boolean',
             'tampilkan_kunci_setelah' => 'sometimes|boolean',
             'durasi_menit' => 'nullable|integer|min:1',

@@ -44,7 +44,7 @@ class KuisController extends Controller
             ->where('kuis_id', $kuis->kuis_id)
             ->count();
 
-        if ($percobaanKe >= $kuis->maks_percobaan && !RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->where('kuis_id', $kuis->kuis_id)->where('apakah_lulus', true)->exists()) {
+        if ($kuis->maks_percobaan > 0 && $percobaanKe >= $kuis->maks_percobaan && !RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->where('kuis_id', $kuis->kuis_id)->where('apakah_lulus', true)->exists()) {
             return response()->json(['message' => 'Anda telah mencapai batas maksimal percobaan Kuis (' . $kuis->maks_percobaan . ' kali)'], 400);
         }
 
@@ -166,7 +166,7 @@ class KuisController extends Controller
                 ->where('apakah_lulus', true)
                 ->exists();
 
-            if ($percobaanCount >= $kuis->maks_percobaan && !$alreadyPassed) {
+            if ($kuis->maks_percobaan > 0 && $percobaanCount >= $kuis->maks_percobaan && !$alreadyPassed) {
                 return response()->json(['message' => 'Anda telah mencapai batas maksimal percobaan Kuis (' . $kuis->maks_percobaan . ' kali)'], 400);
             }
 
@@ -298,8 +298,9 @@ class KuisController extends Controller
                     'nilai' => $nilaiAkhir,
                     'apakah_lulus' => $apakahLulus,
                     'percobaan_ke' => $percobaanKe,
-                    'maks_percobaan' => $kuis->maks_percobaan,
-                    'sisa_percobaan' => max(0, $kuis->maks_percobaan - $percobaanKe)
+                    'maks_percobaan' => (int) $kuis->maks_percobaan,
+                    'sisa_percobaan' => $kuis->maks_percobaan > 0 ? max(0, $kuis->maks_percobaan - $percobaanKe) : null,
+                    'tanpa_batas' => $kuis->maks_percobaan == 0
                 ]
             ]);
         });

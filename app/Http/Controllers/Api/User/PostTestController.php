@@ -40,7 +40,7 @@ class PostTestController extends Controller
             ->where('post_test_id', $postTest->post_test_id)
             ->count();
 
-        if ($percobaanKe >= $postTest->maks_percobaan && !RiwayatPostTest::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->where('post_test_id', $postTest->post_test_id)->where('apakah_lulus', true)->exists()) {
+        if ($postTest->maks_percobaan > 0 && $percobaanKe >= $postTest->maks_percobaan && !RiwayatPostTest::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->where('post_test_id', $postTest->post_test_id)->where('apakah_lulus', true)->exists()) {
             return response()->json(['message' => 'Anda telah mencapai batas maksimal percobaan Post Test (' . $postTest->maks_percobaan . ' kali)'], 400);
         }
 
@@ -123,7 +123,7 @@ class PostTestController extends Controller
                 ->lockForUpdate()
                 ->count();
 
-            if ($percobaanCount >= $postTest->maks_percobaan) {
+            if ($postTest->maks_percobaan > 0 && $percobaanCount >= $postTest->maks_percobaan) {
                 return response()->json(['message' => 'Anda telah mencapai batas maksimal percobaan Post Test (' . $postTest->maks_percobaan . ' kali)'], 400);
             }
 
@@ -227,8 +227,8 @@ class PostTestController extends Controller
                     }
                 }
             } else {
-                // Jika tidak lulus dan telah mencapai batas maksimal percobaan (PRD 7.3)
-                if ($percobaanKe >= $postTest->maks_percobaan) {
+                // Status tidak_lulus hanya diset jika memang ada pembatasan percobaan (maks_percobaan > 0)
+                if ($postTest->maks_percobaan > 0 && $percobaanKe >= $postTest->maks_percobaan) {
                     $lockedPendaftaran->status_pendaftaran = 'tidak_lulus';
                     $lockedPendaftaran->diselesaikan_pada = now();
                     $lockedPendaftaran->save();
@@ -243,8 +243,9 @@ class PostTestController extends Controller
                 'nilai' => $nilaiAkhir,
                 'apakah_lulus' => $apakahLulus,
                 'percobaan_ke' => $percobaanKe,
-                'maks_percobaan' => $postTest->maks_percobaan,
-                'sisa_percobaan' => max(0, $postTest->maks_percobaan - $percobaanKe)
+                'maks_percobaan' => (int) $postTest->maks_percobaan,
+                'sisa_percobaan' => $postTest->maks_percobaan > 0 ? max(0, $postTest->maks_percobaan - $percobaanKe) : null,
+                'tanpa_batas' => $postTest->maks_percobaan == 0
             ];
 
             if ($apakahLulus) {
