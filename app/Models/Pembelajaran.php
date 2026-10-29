@@ -158,4 +158,9 @@ class Pembelajaran extends Model
             'pendaftaran_id'
         );
     }
+
+    public function kuesioner()
+    {
+        return $this->hasMany(KuesionerPembelajaran::class, 'pembelajaran_id', 'pembelajaran_id')->orderBy('urutan', 'asc');
+    }
 }

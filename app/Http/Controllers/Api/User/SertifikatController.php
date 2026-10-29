@@ -49,6 +49,25 @@ class SertifikatController extends Controller
         ]);
     }
 
+    private function checkKuesionerFilled($pendaftaranId, $pembelajaranId): bool
+    {
+        $wajibCount = \App\Models\KuesionerPembelajaran::where('pembelajaran_id', $pembelajaranId)
+            ->where('apakah_wajib', true)
+            ->count();
+
+        if ($wajibCount === 0) {
+            return true;
+        }
+
+        $answeredCount = \App\Models\JawabanKuesionerPembelajaran::where('pendaftaran_id', $pendaftaranId)
+            ->whereHas('kuesioner', function ($q) use ($pembelajaranId) {
+                $q->where('pembelajaran_id', $pembelajaranId)->where('apakah_wajib', true);
+            })
+            ->count();
+
+        return $answeredCount >= $wajibCount;
+    }
+
     public function download(Request $request, $id)
     {
         $user = $request->user();
@@ -66,6 +85,14 @@ class SertifikatController extends Controller
             return response()->json(['message' => 'Sertifikat tidak ditemukan atau Anda tidak memiliki akses'], 404);
         }
 
+        $pembelajaranId = $sertifikat->pendaftaran->pembelajaran_id ?? null;
+        if ($pembelajaranId && !$this->checkKuesionerFilled($sertifikat->pendaftaran_id, $pembelajaranId)) {
+            return response()->json([
+                'error' => 'kuesioner_belum_diisi',
+                'message' => 'Anda wajib mengisi kuesioner evaluasi kursus terlebih dahulu sebelum mengunduh sertifikat.'
+            ], 403);
+        }
+
         return $this->generatePdfResponse($sertifikat);
     }
 
@@ -73,38 +100,42 @@ class SertifikatController extends Controller
     {
         $user = $request->user();
 
-        // Cari sertifikat milik user untuk pembelajaran ini
-        $sertifikat = Sertifikat::whereHas('pendaftaran', function($q) use ($user, $pembelajaranId) {
-                $q->where('pengguna_id', $user->pengguna_id)
-                  ->where('pembelajaran_id', $pembelajaranId);
-            })
+        $pendaftaran = \App\Models\PendaftaranPembelajaran::where('pengguna_id', $user->pengguna_id)
+            ->where('pembelajaran_id', $pembelajaranId)
+            ->where('status_pendaftaran', 'lulus')
+            ->first();
+
+        if (!$pendaftaran) {
+            return response()->json(['message' => 'Sertifikat tidak ditemukan atau Anda belum dinyatakan lulus pada pelatihan ini'], 404);
+        }
+
+        if (!$this->checkKuesionerFilled($pendaftaran->pendaftaran_id, $pembelajaranId)) {
+            return response()->json([
+                'error' => 'kuesioner_belum_diisi',
+                'message' => 'Anda wajib mengisi kuesioner evaluasi kursus terlebih dahulu sebelum mengunduh sertifikat.'
+            ], 403);
+        }
+
+        // Cari atau buat sertifikat milik user untuk pembelajaran ini
+        $sertifikat = Sertifikat::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
             ->with(['pendaftaran.pembelajaran' => function($q) {
                 $q->with('pembelajaranJp');
             }])
             ->first();
 
         if (!$sertifikat) {
-            $pendaftaran = \App\Models\PendaftaranPembelajaran::where('pengguna_id', $user->pengguna_id)
-                ->where('pembelajaran_id', $pembelajaranId)
-                ->where('status_pendaftaran', 'lulus')
-                ->first();
-
-            if ($pendaftaran) {
-                $certService = app(\App\Services\CertificateService::class);
-                $sertifikat = Sertifikat::firstOrCreate([
-                    'pendaftaran_id' => $pendaftaran->pendaftaran_id
-                ], [
-                    'nomor_sertifikat' => $certService->generateNomorSertifikat(now()),
-                    'verification_code' => $certService->generateVerificationCode(),
-                    'nama_lengkap_snapshot' => $user->nama_lengkap ?? 'Peserta',
-                    'nip_snapshot' => $user->nip ?? '-',
-                    'unit_kerja_snapshot' => $user->unit_kerja ?? 'Pemerintah Kabupaten Buleleng',
-                    'tanggal_terbit' => now(),
-                    'tautan_berkas' => '-'
-                ]);
-            } else {
-                return response()->json(['message' => 'Sertifikat tidak ditemukan atau Anda tidak memiliki akses'], 404);
-            }
+            $certService = app(\App\Services\CertificateService::class);
+            $sertifikat = Sertifikat::firstOrCreate([
+                'pendaftaran_id' => $pendaftaran->pendaftaran_id
+            ], [
+                'nomor_sertifikat' => $certService->generateNomorSertifikat(now()),
+                'verification_code' => $certService->generateVerificationCode(),
+                'nama_lengkap_snapshot' => $user->nama_lengkap ?? 'Peserta',
+                'nip_snapshot' => $user->nip ?? '-',
+                'unit_kerja_snapshot' => $user->unit_kerja ?? 'Pemerintah Kabupaten Buleleng',
+                'tanggal_terbit' => now(),
+                'tautan_berkas' => '-'
+            ]);
         }
 
         return $this->generatePdfResponse($sertifikat);

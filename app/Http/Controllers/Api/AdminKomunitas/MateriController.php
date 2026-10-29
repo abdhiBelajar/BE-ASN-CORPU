@@ -86,6 +86,7 @@ class MateriController extends Controller
 
         $request->validate([
             'judul_materi' => 'required|string|max:255',
+            'deskripsi' => 'nullable|string',
             'tipe_materi' => 'required|in:pdf,video_embed,h5p,scorm,tautan_web',
             'tautan_atau_berkas_embed' => 'nullable|string|max:1000',
             'file_pdf' => 'required_if:tipe_materi,pdf|nullable|file|mimes:pdf|max:10240',
@@ -206,6 +207,7 @@ class MateriController extends Controller
         $materi = \App\Models\Materi::create([
             'modul_id' => $modul_id,
             'judul_materi' => $request->judul_materi,
+            'deskripsi' => $request->deskripsi,
             'tipe_materi' => $request->tipe_materi,
             'tautan_atau_berkas' => $url,
             'durasi_menit' => $durasiMenit,
@@ -262,6 +264,7 @@ class MateriController extends Controller
 
         $request->validate([
             'judul_materi' => 'sometimes|string|max:255',
+            'deskripsi' => 'nullable|string',
             'tipe_materi' => 'sometimes|in:pdf,video_embed,h5p,scorm,tautan_web',
             'durasi_menit' => 'sometimes|integer|min:1',
             'apakah_wajib' => 'nullable|in:0,1,true,false',
@@ -294,7 +297,7 @@ class MateriController extends Controller
         ]);
 
         $newTipe = $request->input('tipe_materi', $materi->tipe_materi);
-        $updateData = $request->only(['judul_materi', 'durasi_menit', 'urutan', 'tipe_materi']);
+        $updateData = $request->only(['judul_materi', 'deskripsi', 'durasi_menit', 'urutan', 'tipe_materi']);
         if ($request->has('apakah_wajib')) {
             $updateData['apakah_wajib'] = filter_var($request->apakah_wajib, FILTER_VALIDATE_BOOLEAN);
         }

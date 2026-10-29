@@ -79,6 +79,7 @@ class CourseDetailController extends Controller
                 return [
                     'materi_id' => $mat->materi_id,
                     'judul' => $mat->judul_materi,
+                    'deskripsi' => $mat->deskripsi,
                     'tipe' => $mat->tipe_materi,
                     'tautan' => ($isApproved && !$isContentLocked) ? $mat->tautan_atau_berkas : null,
                     'durasi' => $mat->durasi_menit,

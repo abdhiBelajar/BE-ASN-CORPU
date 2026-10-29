@@ -136,6 +136,8 @@ Route::middleware(['auth:sanctum', 'role:admin_komunitas'])->prefix('admin-komun
     // Evaluasi
     Route::apiResource('/modul.kuis', \App\Http\Controllers\Api\AdminKomunitas\KuisController::class)->shallow();
     Route::apiResource('/pembelajaran.post-test', \App\Http\Controllers\Api\AdminKomunitas\PostTestController::class)->shallow();
+    Route::get('/pembelajaran/{id}/kuesioner', [\App\Http\Controllers\Api\AdminKomunitas\KuesionerController::class, 'index']);
+    Route::post('/pembelajaran/{id}/kuesioner', [\App\Http\Controllers\Api\AdminKomunitas\KuesionerController::class, 'storeOrUpdate']);
 
     // JP & Monitoring
     Route::post('/pembelajaran/{id}/jp', [\App\Http\Controllers\Api\AdminKomunitas\PembelajaranJpController::class, 'store']);
@@ -172,6 +174,8 @@ Route::middleware(['auth:sanctum', 'role:peserta'])->prefix('user')->group(funct
 
     Route::get('/courses/{pembelajaran_id}/post-test', [\App\Http\Controllers\Api\User\PostTestController::class, 'show']);
     Route::post('/courses/{pembelajaran_id}/post-test/submit', [\App\Http\Controllers\Api\User\PostTestController::class, 'submit']);
+    Route::get('/courses/{id}/kuesioner', [\App\Http\Controllers\Api\User\KuesionerController::class, 'index']);
+    Route::post('/courses/{id}/kuesioner/submit', [\App\Http\Controllers\Api\User\KuesionerController::class, 'submit']);
     Route::get('/certificates', [\App\Http\Controllers\Api\User\SertifikatController::class, 'index']);
     Route::get('/certificates/{id}/download', [\App\Http\Controllers\Api\User\SertifikatController::class, 'download']);
     Route::get('/courses/{pembelajaran_id}/certificate/download', [\App\Http\Controllers\Api\User\SertifikatController::class, 'downloadByCourse']);
