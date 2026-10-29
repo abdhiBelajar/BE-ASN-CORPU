@@ -67,7 +67,11 @@ class KuesionerController extends Controller
 
         DB::beginTransaction();
         try {
-            $existingIds = KuesionerPembelajaran::where('pembelajaran_id', $pembelajaran_id)->pluck('kuesioner_id')->toArray();
+            $existingList = KuesionerPembelajaran::where('pembelajaran_id', $pembelajaran_id)
+                ->orderBy('urutan', 'asc')
+                ->get()
+                ->values();
+            $existingIds = $existingList->pluck('kuesioner_id')->toArray();
             $keptIds = [];
 
             foreach ($request->soal as $index => $item) {
@@ -85,6 +89,11 @@ class KuesionerController extends Controller
                     $kuesioner = KuesionerPembelajaran::find($kuesionerId);
                     $kuesioner->update($data);
                     $keptIds[] = $kuesionerId;
+                } elseif (!$kuesionerId && isset($existingList[$index]) && !in_array($existingList[$index]->kuesioner_id, $keptIds)) {
+                    // Pertahankan kuesioner_id pada urutan yang sama agar jawaban peserta sebelumnya tidak terhapus
+                    $existingItem = $existingList[$index];
+                    $existingItem->update($data);
+                    $keptIds[] = $existingItem->kuesioner_id;
                 } else {
                     $newKuesioner = KuesionerPembelajaran::create($data);
                     $keptIds[] = $newKuesioner->kuesioner_id;

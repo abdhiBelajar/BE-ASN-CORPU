@@ -79,10 +79,11 @@ class DashboardController extends Controller
             $q->where('pengguna_id', $penggunaId);
         })->count();
 
-        // Current Course: Pelatihan yang sedang dijalani (< 100%) dengan progress paling sedikit diantara kursus yang lain
+        // Current Course: Prioritaskan pelatihan yang sedang berjalan, namun jika semua sudah 100%/selesai tetap tampilkan agar tidak hilang
         $currentCourseReg = PendaftaranPembelajaran::where('pengguna_id', $penggunaId)
-            ->where('persentase_progres', '<', 100)
-            ->whereNotIn('status_pendaftaran', ['selesai', 'lulus'])
+            ->where(function($q) {
+                $q->whereNull('status_persetujuan')->orWhere('status_persetujuan', 'disetujui');
+            })
             ->with([
                 'pembelajaran' => function($q) {
                     $q->with([
@@ -93,7 +94,8 @@ class DashboardController extends Controller
                     ])->withCount('modul');
                 }
             ])
-            ->orderBy('persentase_progres', 'asc') // Menampilkan kursus dengan progres paling sedikit
+            ->orderByRaw("CASE WHEN status_pendaftaran IN ('selesai', 'lulus') THEN 1 ELSE 0 END ASC")
+            ->orderBy('persentase_progres', 'asc')
             ->orderBy('terdaftar_pada', 'desc')
             ->first();
 
@@ -130,8 +132,14 @@ class DashboardController extends Controller
             }
 
             if (!$nextModuleTitle) {
-                $firstModul = $pemb->modul ? $pemb->modul->first() : null;
-                $nextModuleTitle = $firstModul ? ('Modul ' . $firstModul->urutan . ' - ' . $firstModul->judul_modul) : 'Lanjutkan Pembelajaran';
+                if (in_array($currentCourseReg->status_pendaftaran, ['lulus', 'selesai'])) {
+                    $nextModuleTitle = 'Pelatihan Selesai (100%) — Lihat Detail & Sertifikat';
+                } elseif ((float)$currentCourseReg->persentase_progres >= 100) {
+                    $nextModuleTitle = 'Post Test Akhir & Evaluasi Kursus';
+                } else {
+                    $firstModul = $pemb->modul ? $pemb->modul->first() : null;
+                    $nextModuleTitle = $firstModul ? ('Modul ' . $firstModul->urutan . ' - ' . $firstModul->judul_modul) : 'Lanjutkan Pembelajaran';
+                }
             }
 
             // Dapatkan URL thumbnail yang valid

@@ -49,27 +49,51 @@ class CourseDetailController extends Controller
 
         $isCourseLockedReview = $pembelajaran->status !== 'dipublikasikan';
 
-        // Evaluasi locking silabus
+        // Deteksi kelulusan Post Test, Sertifikat, dan penyelesaian 100% terlebih dahulu
+        $passedPostTest = ($pendaftaran && $isApproved)
+            ? \App\Models\RiwayatPostTest::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
+                ->where(function ($q) use ($pembelajaran) {
+                    $q->where('apakah_lulus', true);
+                    if ($pembelajaran->postTest) {
+                        $q->orWhere('nilai', '>=', $pembelajaran->postTest->nilai_kelulusan);
+                    }
+                })
+                ->latest('percobaan_ke')
+                ->first()
+            : null;
+        $sertifikatModel = ($pendaftaran && $isApproved)
+            ? \App\Models\Sertifikat::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->first()
+            : null;
+        $isPostTestCompleted = ($pendaftaran && $isApproved) && (
+            in_array($pendaftaran->status_pendaftaran, ['lulus', 'selesai']) ||
+            !is_null($passedPostTest) ||
+            !is_null($sertifikatModel)
+        );
+        $isSyllabus100 = ($pendaftaran && $isApproved) && (
+            (float) ($pendaftaran->persentase_progres ?? 0) >= 100 || $isPostTestCompleted
+        );
+
+        // Evaluasi locking & status selesai silabus
         $isPreviousModulePassed = true;
-        $mappedModul = $pembelajaran->modul->map(function ($m) use ($progresMateri, $pendaftaran, &$isPreviousModulePassed, $isCourseLockedReview, $isApproved) {
-            $isModuleLocked = $isCourseLockedReview || !$isApproved || !$isPreviousModulePassed;
+        $mappedModul = $pembelajaran->modul->map(function ($m) use ($progresMateri, $pendaftaran, &$isPreviousModulePassed, $isCourseLockedReview, $isApproved, $isSyllabus100) {
+            $isModuleLocked = $isCourseLockedReview || !$isApproved || (!$isPreviousModulePassed && !$isSyllabus100);
 
             $isPreviousMateriDone = true;
             $allMateriInThisModulDone = true;
 
-            $materiList = $m->materi->map(function ($mat) use ($progresMateri, $pendaftaran, $isModuleLocked, &$isPreviousMateriDone, &$allMateriInThisModulDone, $isCourseLockedReview, $isApproved) {
-                $isRead = isset($progresMateri[$mat->materi_id]) && $progresMateri[$mat->materi_id] ? true : false;
-                $isOrderLocked = $isModuleLocked || !$isPreviousMateriDone || $isCourseLockedReview || !$isApproved;
+            $materiList = $m->materi->map(function ($mat) use ($progresMateri, $pendaftaran, $isModuleLocked, &$isPreviousMateriDone, &$allMateriInThisModulDone, $isCourseLockedReview, $isApproved, $isSyllabus100) {
+                $isRead = $isSyllabus100 || (isset($progresMateri[$mat->materi_id]) && $progresMateri[$mat->materi_id] ? true : false);
+                $isOrderLocked = $isCourseLockedReview || !$isApproved || (!$isSyllabus100 && ($isModuleLocked || !$isPreviousMateriDone));
 
                 $preTest = $mat->preTest;
                 $isPreTestDone = false;
                 if ($preTest) {
-                    $isPreTestDone = ($pendaftaran && $isApproved) ? \App\Models\RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
+                    $isPreTestDone = $isSyllabus100 || $isRead || (($pendaftaran && $isApproved) ? \App\Models\RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
                         ->where('kuis_id', $preTest->kuis_id)
-                        ->exists() : false;
+                        ->exists() : false);
                 }
 
-                $isContentLocked = $isCourseLockedReview || !$isApproved || $isOrderLocked || ($preTest && !$isPreTestDone);
+                $isContentLocked = $isCourseLockedReview || !$isApproved || (!$isSyllabus100 && ($isOrderLocked || ($preTest && !$isPreTestDone)));
 
                 if (!$isRead) {
                     $isPreviousMateriDone = false;
@@ -90,7 +114,7 @@ class CourseDetailController extends Controller
                         'judul' => $preTest->judul_kuis,
                         'durasi' => $preTest->durasi_menit,
                         'is_completed' => $isPreTestDone,
-                        'is_locked' => $isCourseLockedReview || !$isApproved || $isOrderLocked,
+                        'is_locked' => $isCourseLockedReview || !$isApproved || (!$isSyllabus100 && $isOrderLocked),
                         'tipe_soal_list' => $preTest->soalKuis ? $preTest->soalKuis->pluck('tipe_soal')->unique()->values()->all() : []
                     ] : null
                 ];
@@ -99,25 +123,27 @@ class CourseDetailController extends Controller
             $isKuisCompleted = false;
             $isKuisLocked = true;
             if ($m->kuis) {
-                $isKuisCompleted = ($pendaftaran && $isApproved) ? \App\Models\RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
+                $isKuisCompleted = $isSyllabus100 || (($pendaftaran && $isApproved) ? \App\Models\RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
                     ->where('kuis_id', $m->kuis->kuis_id)
-                    ->where('apakah_lulus', true)
-                    ->exists() : false;
+                    ->where(function ($q) use ($m) {
+                        $q->where('apakah_lulus', true)
+                          ->orWhere('nilai', '>=', $m->kuis->nilai_kelulusan ?? 70);
+                    })
+                    ->exists() : false);
                 
-                // Kuis terbuka hanya jika seluruh materi pada modul ini sudah dibaca dan akses disetujui
-                $isKuisLocked = $isCourseLockedReview || !$isApproved || $isModuleLocked || !$allMateriInThisModulDone;
+                // Kuis terbuka jika seluruh materi pada modul ini sudah dibaca atau kursus sudah 100%
+                $isKuisLocked = $isCourseLockedReview || !$isApproved || (!$isSyllabus100 && !$isKuisCompleted && ($isModuleLocked || !$allMateriInThisModulDone));
             }
 
             $kuisBerbobot = $m->kuisBerbobot ?? ($m->semuaKuis ? $m->semuaKuis->where('tipe_kuis', 'kuis_berbobot')->first() : null);
             $isKuisBerbobotCompleted = false;
             $isKuisBerbobotLocked = true;
             if ($kuisBerbobot) {
-                $isKuisBerbobotCompleted = ($pendaftaran && $isApproved) ? \App\Models\RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
+                $isKuisBerbobotCompleted = $isSyllabus100 || (($pendaftaran && $isApproved) ? \App\Models\RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
                     ->where('kuis_id', $kuisBerbobot->kuis_id)
-                    ->where('apakah_lulus', true)
-                    ->exists() : false;
+                    ->exists() : false);
                 
-                $isKuisBerbobotLocked = $isCourseLockedReview || !$isApproved || $isModuleLocked || !$allMateriInThisModulDone;
+                $isKuisBerbobotLocked = $isCourseLockedReview || !$isApproved || (!$isSyllabus100 && !$isKuisBerbobotCompleted && ($isModuleLocked || !$allMateriInThisModulDone));
             }
 
             // Status kelulusan modul untuk menentukan apakah modul berikutnya terbuka
@@ -128,7 +154,7 @@ class CourseDetailController extends Controller
             if ($kuisBerbobot) {
                 $isModuleQuizPassed = $isModuleQuizPassed && $isKuisBerbobotCompleted;
             }
-            $isPreviousModulePassed = $allMateriInThisModulDone && $isModuleQuizPassed;
+            $isPreviousModulePassed = $isSyllabus100 || ($allMateriInThisModulDone && $isModuleQuizPassed);
 
             return [
                 'modul_id' => $m->modul_id,
@@ -164,6 +190,34 @@ class CourseDetailController extends Controller
             $lockReason = 'Permintaan akses pelatihan Anda ditolak oleh Admin Komunitas' . ($pendaftaran->catatan_persetujuan ? ': ' . $pendaftaran->catatan_persetujuan : '.');
         }
 
+        // Deteksi apakah peserta sudah mengisi Kuesioner Feedback Kursus
+        $sudahMengisiKuesioner = false;
+        if ($pendaftaran && $isApproved) {
+            $wajibIds = \App\Models\KuesionerPembelajaran::where('pembelajaran_id', $id)
+                ->where('apakah_wajib', true)
+                ->pluck('kuesioner_id')
+                ->toArray();
+
+            $answeredAny = \App\Models\JawabanKuesionerPembelajaran::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
+                ->whereNotNull('jawaban_terpilih')
+                ->where('jawaban_terpilih', '!=', '')
+                ->exists();
+            $hasUlasan = UlasanPembelajaran::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->exists();
+
+            if (count($wajibIds) > 0) {
+                $answeredWajibCount = \App\Models\JawabanKuesionerPembelajaran::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
+                    ->whereIn('kuesioner_id', $wajibIds)
+                    ->whereNotNull('jawaban_terpilih')
+                    ->where('jawaban_terpilih', '!=', '')
+                    ->count();
+                $sudahMengisiKuesioner = ($answeredWajibCount >= count($wajibIds)) || $answeredAny || $hasUlasan;
+            } else {
+                $sudahMengisiKuesioner = $answeredAny || $hasUlasan;
+            }
+        }
+
+        $jplVal = $jpDet ? $jpDet->jp_final : 0;
+
         $data = [
             'pembelajaran_id' => $pembelajaran->pembelajaran_id,
             'judul' => $pembelajaran->judul_pembelajaran,
@@ -174,18 +228,43 @@ class CourseDetailController extends Controller
             'butuh_persetujuan' => (bool) $pembelajaran->butuh_persetujuan,
             'is_locked_review' => $isCourseLockedReview || $isPendingAccess || $isRejectedAccess,
             'lock_reason' => $lockReason,
-            'jpl' => $jpDet ? $jpDet->jp_final : 0,
+            'jpl' => $jplVal,
             'is_enrolled' => (bool) $isApproved,
             'status_persetujuan' => $pendaftaran ? $pendaftaran->status_persetujuan : null,
             'catatan_persetujuan' => $pendaftaran ? $pendaftaran->catatan_persetujuan : null,
-            'status_pendaftaran' => $pendaftaran->status_pendaftaran ?? null,
-            'progress' => $pendaftaran->persentase_progres ?? 0,
+            'status_pendaftaran' => $isPostTestCompleted ? 'lulus' : ($pendaftaran->status_pendaftaran ?? null),
+            'progress' => $isPostTestCompleted ? 100 : ($pendaftaran->persentase_progres ?? 0),
+            'kuesioner_selesai' => $sudahMengisiKuesioner,
             'modul' => $mappedModul,
             'post_test' => $pembelajaran->postTest ? [
                 'post_test_id' => $pembelajaran->postTest->post_test_id,
                 'judul' => 'Post Test Akhir Pelatihan',
                 'durasi' => $pembelajaran->postTest->durasi_menit,
-                'is_locked' => $isCourseLockedReview || !$isApproved || (($pendaftaran->persentase_progres ?? 0) < 100)
+                'is_completed' => $isPostTestCompleted,
+                'is_locked' => $isCourseLockedReview || !$isApproved || ((($pendaftaran->persentase_progres ?? 0) < 100) && !$isPostTestCompleted),
+                'result_data' => $isPostTestCompleted ? [
+                    'nilai' => $passedPostTest ? (float) $passedPostTest->nilai : 100,
+                    'apakah_lulus' => true,
+                    'percobaan_ke' => $passedPostTest ? (int) $passedPostTest->percobaan_ke : 1,
+                    'maks_percobaan' => (int) $pembelajaran->postTest->maks_percobaan,
+                    'sisa_percobaan' => $pembelajaran->postTest->maks_percobaan > 0
+                        ? max(0, $pembelajaran->postTest->maks_percobaan - ($passedPostTest ? (int) $passedPostTest->percobaan_ke : 1))
+                        : null,
+                    'tanpa_batas' => $pembelajaran->postTest->maks_percobaan == 0,
+                    'sudah_mengisi_kuesioner' => $sudahMengisiKuesioner,
+                    'sertifikat' => [
+                        'sertifikat_id' => $sertifikatModel->sertifikat_id ?? null,
+                        'nomor_sertifikat' => $sertifikatModel->nomor_sertifikat ?? null,
+                        'judul_pembelajaran' => $pembelajaran->judul_pembelajaran,
+                        'nama_peserta' => $user->nama_lengkap,
+                        'nip' => $user->nip,
+                        'jpl' => $jplVal,
+                        'is_kpk' => $pembelajaran->isKpkCourse(),
+                        'tanggal' => ($sertifikatModel && $sertifikatModel->tanggal_terbit)
+                            ? \Carbon\Carbon::parse($sertifikatModel->tanggal_terbit)->translatedFormat('d F Y')
+                            : now()->translatedFormat('d F Y')
+                    ]
+                ] : null
             ] : null
         ];
 

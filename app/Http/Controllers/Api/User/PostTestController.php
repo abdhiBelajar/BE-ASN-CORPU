@@ -35,17 +35,32 @@ class PostTestController extends Controller
             return response()->json(['message' => 'Post Test tidak tersedia untuk pelatihan ini'], 404);
         }
 
+        $alreadyPassedPostTest = in_array($pendaftaran->status_pendaftaran, ['lulus', 'selesai'])
+            || Sertifikat::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->exists()
+            || RiwayatPostTest::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
+                ->where('post_test_id', $postTest->post_test_id)
+                ->where(function ($q) use ($postTest) {
+                    $q->where('apakah_lulus', true)
+                      ->orWhere('nilai', '>=', $postTest->nilai_kelulusan ?? 0);
+                })
+                ->exists();
+
+        if ($alreadyPassedPostTest) {
+            if (!in_array($pendaftaran->status_pendaftaran, ['lulus', 'selesai'])) {
+                $pendaftaran->status_pendaftaran = 'lulus';
+                $pendaftaran->persentase_progres = 100;
+                $pendaftaran->save();
+            }
+            return response()->json(['message' => 'Post Test telah selesai dikerjakan dan Anda sudah lulus pelatihan ini.'], 400);
+        }
+
         // Cek percobaan
         $percobaanKe = RiwayatPostTest::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
             ->where('post_test_id', $postTest->post_test_id)
             ->count();
 
-        if ($postTest->maks_percobaan > 0 && $percobaanKe >= $postTest->maks_percobaan && !RiwayatPostTest::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->where('post_test_id', $postTest->post_test_id)->where('apakah_lulus', true)->exists()) {
+        if ($postTest->maks_percobaan > 0 && $percobaanKe >= $postTest->maks_percobaan) {
             return response()->json(['message' => 'Anda telah mencapai batas maksimal percobaan Post Test (' . $postTest->maks_percobaan . ' kali)'], 400);
-        }
-
-        if ($pendaftaran->status_pendaftaran === 'lulus' || $pendaftaran->status_pendaftaran === 'selesai') {
-            return response()->json(['message' => 'Anda sudah lulus pelatihan ini'], 400);
         }
 
         // Format soal untuk dikirim
@@ -97,14 +112,24 @@ class PostTestController extends Controller
             return response()->json(['message' => 'Anda harus menyelesaikan semua materi terlebih dahulu'], 400);
         }
 
-        if ($pendaftaran->status_pendaftaran === 'lulus' || $pendaftaran->status_pendaftaran === 'selesai') {
-            return response()->json(['message' => 'Anda sudah lulus pelatihan ini'], 400);
-        }
-
         $postTest = PostTest::with('soalPostTest')->where('pembelajaran_id', $id)->first();
 
         if (!$postTest) {
             return response()->json(['message' => 'Post Test tidak ditemukan'], 404);
+        }
+
+        $alreadyPassedPostTest = in_array($pendaftaran->status_pendaftaran, ['lulus', 'selesai'])
+            || Sertifikat::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->exists()
+            || RiwayatPostTest::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
+                ->where('post_test_id', $postTest->post_test_id)
+                ->where(function ($q) use ($postTest) {
+                    $q->where('apakah_lulus', true)
+                      ->orWhere('nilai', '>=', $postTest->nilai_kelulusan ?? 0);
+                })
+                ->exists();
+
+        if ($alreadyPassedPostTest) {
+            return response()->json(['message' => 'Post Test telah selesai dikerjakan dan Anda sudah lulus pelatihan ini.'], 400);
         }
 
         return \Illuminate\Support\Facades\DB::transaction(function () use ($request, $pendaftaran, $postTest, $user, $id) {
@@ -113,8 +138,15 @@ class PostTestController extends Controller
                 ->lockForUpdate()
                 ->first();
 
-            if ($lockedPendaftaran->status_pendaftaran === 'lulus' || $lockedPendaftaran->status_pendaftaran === 'selesai') {
-                return response()->json(['message' => 'Anda sudah lulus pelatihan ini'], 400);
+            $lockedAlreadyPassed = in_array($lockedPendaftaran->status_pendaftaran, ['lulus', 'selesai'])
+                || Sertifikat::where('pendaftaran_id', $lockedPendaftaran->pendaftaran_id)->exists()
+                || RiwayatPostTest::where('pendaftaran_id', $lockedPendaftaran->pendaftaran_id)
+                    ->where('post_test_id', $postTest->post_test_id)
+                    ->where('apakah_lulus', true)
+                    ->exists();
+
+            if ($lockedAlreadyPassed) {
+                return response()->json(['message' => 'Post Test telah selesai dikerjakan dan Anda sudah lulus pelatihan ini.'], 400);
             }
 
             // Hitung percobaan dengan lock
@@ -239,13 +271,30 @@ class PostTestController extends Controller
             $jpDet = $pembelajaran ? $pembelajaran->pembelajaranJp->first() : null;
             $jpl = $jpDet ? $jpDet->jp_final : 0;
 
+            $wajibIds = \App\Models\KuesionerPembelajaran::where('pembelajaran_id', $id)
+                ->where('apakah_wajib', true)
+                ->pluck('kuesioner_id')
+                ->toArray();
+            $sudahMengisiKuesioner = false;
+            if (count($wajibIds) > 0) {
+                $answeredWajibCount = \App\Models\JawabanKuesionerPembelajaran::where('pendaftaran_id', $lockedPendaftaran->pendaftaran_id)
+                    ->whereIn('kuesioner_id', $wajibIds)
+                    ->whereNotNull('jawaban_terpilih')
+                    ->where('jawaban_terpilih', '!=', '')
+                    ->count();
+                $sudahMengisiKuesioner = $answeredWajibCount >= count($wajibIds);
+            } else {
+                $sudahMengisiKuesioner = \App\Models\JawabanKuesionerPembelajaran::where('pendaftaran_id', $lockedPendaftaran->pendaftaran_id)->exists();
+            }
+
             $responseData = [
                 'nilai' => $nilaiAkhir,
                 'apakah_lulus' => $apakahLulus,
                 'percobaan_ke' => $percobaanKe,
                 'maks_percobaan' => (int) $postTest->maks_percobaan,
                 'sisa_percobaan' => $postTest->maks_percobaan > 0 ? max(0, $postTest->maks_percobaan - $percobaanKe) : null,
-                'tanpa_batas' => $postTest->maks_percobaan == 0
+                'tanpa_batas' => $postTest->maks_percobaan == 0,
+                'sudah_mengisi_kuesioner' => $sudahMengisiKuesioner
             ];
 
             if ($apakahLulus) {

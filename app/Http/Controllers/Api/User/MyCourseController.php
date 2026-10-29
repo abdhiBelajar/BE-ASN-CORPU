@@ -32,14 +32,16 @@ class MyCourseController extends Controller
             }]);
 
         if ($status !== 'all') {
-            // Mapping UI status to backend status
-            // 'berjalan' => 'sedang_berjalan'
-            // 'selesai' => 'selesai', 'lulus'
-            // 'menunggu' => 'menunggu_post_test'
+            // Mapping UI status to backend status:
+            // Ketika kursus sudah 100% / lulus / selesai, tetap tampilkan di tab kursus peserta ('berjalan') agar tidak hilang,
+            // dan juga tampil di tab 'selesai'.
             if ($status === 'berjalan') {
-                $query->whereIn('status_pendaftaran', ['terdaftar', 'sedang_berjalan', 'menunggu_post_test']);
+                $query->whereIn('status_pendaftaran', ['terdaftar', 'sedang_berjalan', 'menunggu_post_test', 'selesai', 'lulus']);
             } elseif ($status === 'selesai') {
-                $query->whereIn('status_pendaftaran', ['selesai', 'lulus']);
+                $query->where(function ($q) {
+                    $q->whereIn('status_pendaftaran', ['selesai', 'lulus'])
+                      ->orWhere('persentase_progres', '>=', 100);
+                });
             } elseif ($status === 'menunggu') {
                 $query->where('status_pendaftaran', 'menunggu_post_test');
             } else {
@@ -88,9 +90,11 @@ class MyCourseController extends Controller
             ->get();
         $stats = [
             'total' => $allUserPendaftaran->count(),
-            'berjalan' => $allUserPendaftaran->whereIn('status_pendaftaran', ['terdaftar', 'sedang_berjalan', 'menunggu_post_test'])->count(),
+            'berjalan' => $allUserPendaftaran->count(),
             'menunggu' => $allUserPendaftaran->where('status_pendaftaran', 'menunggu_post_test')->count(),
-            'selesai' => $allUserPendaftaran->whereIn('status_pendaftaran', ['selesai', 'lulus'])->count(),
+            'selesai' => $allUserPendaftaran->filter(function ($p) {
+                return in_array($p->status_pendaftaran, ['selesai', 'lulus']) || (float)$p->persentase_progres >= 100;
+            })->count(),
         ];
 
         return response()->json([

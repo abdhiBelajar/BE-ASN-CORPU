@@ -39,12 +39,30 @@ class KuisController extends Controller
             return response()->json(['message' => $prerequisiteError], 422);
         }
 
+        // Cek apakah kursus atau kuis ini sudah diselesaikan / lulus
+        $isCourseCompleted = in_array($pendaftaran->status_pendaftaran, ['lulus', 'selesai'])
+            || \App\Models\Sertifikat::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->exists()
+            || \App\Models\RiwayatPostTest::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->where('apakah_lulus', true)->exists();
+
+        $hasOnlyWeighted = $kuis->soalKuis->count() > 0 && $kuis->soalKuis->every(fn($s) => $s->tipe_soal === 'pilihan_berbobot');
+        $effectiveTipeKuis = ($kuis->tipe_kuis === 'kuis_berbobot' || $hasOnlyWeighted) ? 'kuis_berbobot' : $kuis->tipe_kuis;
+
+        $isKuisCompleted = ($effectiveTipeKuis === 'pre_test' || $effectiveTipeKuis === 'kuis_berbobot')
+            ? RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->where('kuis_id', $kuis->kuis_id)->exists()
+            : RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->where('kuis_id', $kuis->kuis_id)->where('apakah_lulus', true)->exists();
+
+        if ($isCourseCompleted || $isKuisCompleted) {
+            return response()->json([
+                'message' => 'Kuis ini telah selesai dikerjakan dan tidak dapat dijawab kembali.'
+            ], 400);
+        }
+
         // Cek percobaan
         $percobaanKe = RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
             ->where('kuis_id', $kuis->kuis_id)
             ->count();
 
-        if ($kuis->maks_percobaan > 0 && $percobaanKe >= $kuis->maks_percobaan && !RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->where('kuis_id', $kuis->kuis_id)->where('apakah_lulus', true)->exists()) {
+        if ($kuis->maks_percobaan > 0 && $percobaanKe >= $kuis->maks_percobaan) {
             return response()->json(['message' => 'Anda telah mencapai batas maksimal percobaan Kuis (' . $kuis->maks_percobaan . ' kali)'], 400);
         }
 
@@ -161,12 +179,24 @@ class KuisController extends Controller
                 ->lockForUpdate()
                 ->count();
 
-            $alreadyPassed = RiwayatKuis::where('pendaftaran_id', $lockedPendaftaran->pendaftaran_id)
-                ->where('kuis_id', $kuis->kuis_id)
-                ->where('apakah_lulus', true)
-                ->exists();
+            $isCourseCompleted = in_array($lockedPendaftaran->status_pendaftaran, ['lulus', 'selesai'])
+                || \App\Models\Sertifikat::where('pendaftaran_id', $lockedPendaftaran->pendaftaran_id)->exists()
+                || \App\Models\RiwayatPostTest::where('pendaftaran_id', $lockedPendaftaran->pendaftaran_id)->where('apakah_lulus', true)->exists();
 
-            if ($kuis->maks_percobaan > 0 && $percobaanCount >= $kuis->maks_percobaan && !$alreadyPassed) {
+            $hasOnlyWeighted = $kuis->soalKuis->count() > 0 && $kuis->soalKuis->every(fn($s) => $s->tipe_soal === 'pilihan_berbobot');
+            $effectiveTipeKuis = ($kuis->tipe_kuis === 'kuis_berbobot' || $hasOnlyWeighted) ? 'kuis_berbobot' : $kuis->tipe_kuis;
+
+            $alreadyPassed = ($effectiveTipeKuis === 'pre_test' || $effectiveTipeKuis === 'kuis_berbobot')
+                ? RiwayatKuis::where('pendaftaran_id', $lockedPendaftaran->pendaftaran_id)->where('kuis_id', $kuis->kuis_id)->exists()
+                : RiwayatKuis::where('pendaftaran_id', $lockedPendaftaran->pendaftaran_id)->where('kuis_id', $kuis->kuis_id)->where('apakah_lulus', true)->exists();
+
+            if ($isCourseCompleted || $alreadyPassed) {
+                return response()->json([
+                    'message' => 'Kuis ini telah selesai dikerjakan dan tidak dapat dijawab kembali.'
+                ], 400);
+            }
+
+            if ($kuis->maks_percobaan > 0 && $percobaanCount >= $kuis->maks_percobaan) {
                 return response()->json(['message' => 'Anda telah mencapai batas maksimal percobaan Kuis (' . $kuis->maks_percobaan . ' kali)'], 400);
             }
 

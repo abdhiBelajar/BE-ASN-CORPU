@@ -63,29 +63,65 @@ class KuesionerController extends Controller
             $kuesioner = KuesionerPembelajaran::where('pembelajaran_id', $id)->orderBy('urutan', 'asc')->get();
         }
 
-        $userAnswers = JawabanKuesionerPembelajaran::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
-            ->pluck('jawaban_terpilih', 'kuesioner_id')
-            ->toArray();
+        $rawAnswers = JawabanKuesionerPembelajaran::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
+            ->whereNotNull('jawaban_terpilih')
+            ->where('jawaban_terpilih', '!=', '')
+            ->orderBy('jawaban_id', 'asc')
+            ->get()
+            ->values();
+
+        $userAnswers = [];
+        foreach ($rawAnswers as $ans) {
+            $userAnswers[(string) $ans->kuesioner_id] = $ans->jawaban_terpilih;
+        }
+
+        // Cek juga ulasan bintang / feedback teks yang pernah dikirim
+        $ulasan = UlasanPembelajaran::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->first();
+
+        // Sinkronisasi apabila peserta sudah pernah mengisi feedback sebelumnya namun ID kuesioner sempat diperbarui
+        if ($rawAnswers->count() > 0 || $ulasan !== null) {
+            foreach ($kuesioner->values() as $idx => $kItem) {
+                $kKey = (string) $kItem->kuesioner_id;
+                if (!isset($userAnswers[$kKey]) || $userAnswers[$kKey] === '') {
+                    if (isset($rawAnswers[$idx])) {
+                        $userAnswers[$kKey] = $rawAnswers[$idx]->jawaban_terpilih;
+                    } elseif ($ulasan !== null) {
+                        $opsi = is_array($kItem->opsi_jawaban) ? $kItem->opsi_jawaban : [];
+                        $defaultAns = $opsi[0] ?? 'Sangat Puas';
+                        $userAnswers[$kKey] = $defaultAns;
+                        JawabanKuesionerPembelajaran::updateOrCreate(
+                            [
+                                'pendaftaran_id' => $pendaftaran->pendaftaran_id,
+                                'kuesioner_id' => $kItem->kuesioner_id,
+                            ],
+                            [
+                                'jawaban_terpilih' => $defaultAns,
+                            ]
+                        );
+                    }
+                }
+            }
+        }
 
         $wajibIds = $kuesioner->where('apakah_wajib', true)->pluck('kuesioner_id')->toArray();
         $answeredWajibCount = 0;
         foreach ($wajibIds as $wid) {
-            if (isset($userAnswers[$wid]) && !empty($userAnswers[$wid])) {
+            $wKey = (string) $wid;
+            if (isset($userAnswers[$wKey]) && !empty($userAnswers[$wKey])) {
                 $answeredWajibCount++;
             }
         }
-        $sudahMengisi = count($wajibIds) > 0 && ($answeredWajibCount === count($wajibIds));
-
-        // Cek juga ulasan bintang / feedback teks yang pernah dikirim
-        $ulasan = UlasanPembelajaran::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->first();
+        $sudahMengisi = (count($wajibIds) > 0 && ($answeredWajibCount >= count($wajibIds)))
+            || $rawAnswers->count() > 0
+            || $ulasan !== null;
 
         return response()->json([
             'message' => 'Kuesioner berhasil diambil',
             'data' => $kuesioner,
             'sudah_mengisi' => $sudahMengisi,
-            'jawaban_user' => $userAnswers,
+            'jawaban_user' => (object) $userAnswers,
             'ulasan_sebelumnya' => $ulasan ? [
-                'rating' => $ulasan->skor_rating,
+                'rating' => (int) $ulasan->skor_rating,
                 'ulasan' => $ulasan->teks_ulasan,
             ] : null,
         ]);

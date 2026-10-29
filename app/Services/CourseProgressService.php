@@ -71,10 +71,12 @@ class CourseProgressService
                 RiwayatPostTest::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->delete();
             }
         } elseif ($persentase >= 100) {
-            // Cek apakah ada riwayat kelulusan post test yang sah
+            // Cek apakah ada riwayat kelulusan post test yang sah atau sertifikat yang telah terbit
             $hasPassedPostTest = RiwayatPostTest::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
                 ->where('apakah_lulus', true)
-                ->exists();
+                ->exists()
+                || Sertifikat::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->exists()
+                || in_array($pendaftaran->status_pendaftaran, ['lulus', 'selesai']);
 
             if (!$hasPassedPostTest) {
                 // Jika belum lulus post test yang aktif (atau post test direset karena modul diedit)
@@ -87,7 +89,7 @@ class CourseProgressService
                     Sertifikat::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->delete();
                 }
             } else {
-                // Jika sudah ada riwayat post test lulus yang sah
+                // Jika sudah ada riwayat post test lulus yang sah atau sertifikat
                 if ($pendaftaran->status_pendaftaran !== 'lulus') {
                     $pendaftaran->status_pendaftaran = 'lulus';
                     $isDirty = true;
