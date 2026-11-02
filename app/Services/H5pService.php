@@ -243,18 +243,123 @@ class H5pService
         }
       });
 
+      var h5pCompletionSent = false;
+      function notifyParentCompleted() {
+        if (h5pCompletionSent) return;
+        h5pCompletionSent = true;
+        window.parent.postMessage({ event: 'h5p-completed', type: 'h5p-completed' }, '*');
+      }
+
+      function canCompleteInstance(inst) {
+        if (!inst) return true;
+        try {
+          if (typeof inst.hasUncompletedRequiredInteractions === 'function' && inst.hasUncompletedRequiredInteractions()) {
+            return false;
+          }
+        } catch (e) {}
+        return true;
+      }
+
+      function attachVideoEndListeners(rootWin, rootDoc) {
+        if (!rootWin || !rootDoc) return;
+        try {
+          if (rootWin.H5P && Array.isArray(rootWin.H5P.instances)) {
+            rootWin.H5P.instances.forEach(function (inst) {
+              if (!inst || inst.__completionHooked) return;
+              inst.__completionHooked = true;
+              if (inst.video && typeof inst.video.on === 'function') {
+                inst.video.on('stateChange', function (ev) {
+                  var state = ev && typeof ev.data !== 'undefined' ? Number(ev.data) : -1;
+                  if (state === 0 && canCompleteInstance(inst)) {
+                    notifyParentCompleted();
+                  }
+                });
+              }
+            });
+          }
+
+          rootDoc.querySelectorAll('video').forEach(function (vid) {
+            if (vid.__completionHooked) return;
+            vid.__completionHooked = true;
+            vid.addEventListener('ended', function () {
+              var inst = rootWin.H5P && Array.isArray(rootWin.H5P.instances) ? rootWin.H5P.instances[0] : null;
+              if (canCompleteInstance(inst)) {
+                notifyParentCompleted();
+              }
+            });
+            vid.addEventListener('timeupdate', function () {
+              if (vid.duration > 0 && vid.currentTime >= vid.duration - 0.35) {
+                var inst = rootWin.H5P && Array.isArray(rootWin.H5P.instances) ? rootWin.H5P.instances[0] : null;
+                if (canCompleteInstance(inst)) {
+                  notifyParentCompleted();
+                }
+              }
+            });
+          });
+        } catch (e) {}
+      }
+
+      function handleXApiEvent(event) {
+        if (!event) return;
+        var stmt = event.data && event.data.statement;
+        var verb = (event.getVerb && event.getVerb()) || (stmt && stmt.verb && stmt.verb.id) || '';
+        var subContentId = stmt && stmt.object && stmt.object.definition && stmt.object.definition.extensions
+          ? stmt.object.definition.extensions['http://h5p.org/x-api/h5p-subContentId']
+          : null;
+        var categories = (stmt && stmt.context && stmt.context.contextActivities && stmt.context.contextActivities.category) || [];
+        var isSummaryTask = Boolean(
+          (subContentId && String(subContentId).indexOf('summary') !== -1) ||
+          (Array.isArray(categories) && categories.some(function (c) { return c && String(c.id || '').indexOf('H5P.Summary') !== -1; }))
+        );
+        var isResultCompleted = Boolean(
+          stmt && stmt.result && (
+            stmt.result.completion === true ||
+            (stmt.result.score && Number(stmt.result.score.scaled) >= 1)
+          )
+        );
+
+        if (isSummaryTask && isResultCompleted) {
+          notifyParentCompleted();
+          return;
+        }
+
+        var isSubContent = Boolean(
+          stmt && (
+            subContentId ||
+            (stmt.context && stmt.context.contextActivities && stmt.context.contextActivities.parent)
+          )
+        );
+        if (!isSubContent && (verb === 'completed' || verb === 'passed' || String(verb).indexOf('completed') !== -1 || String(verb).indexOf('passed') !== -1)) {
+          notifyParentCompleted();
+        }
+      }
+
       new H5PClass(el, options).then(function () {
         hideLoading();
         if (window.H5P && window.H5P.externalDispatcher) {
-          window.H5P.externalDispatcher.on('xAPI', function (event) {
-            if (event) {
-              var verb = (event.getVerb && event.getVerb()) || (event.data && event.data.statement && event.data.statement.verb && event.data.statement.verb.id);
-              if (verb === 'completed' || verb === 'passed' || verb === 'answered' || String(verb).indexOf('completed') !== -1 || String(verb).indexOf('passed') !== -1) {
-                window.parent.postMessage({ event: 'h5p-completed' }, '*');
-              }
-            }
-          });
+          window.H5P.externalDispatcher.on('xAPI', handleXApiEvent);
         }
+
+        attachVideoEndListeners(window, document);
+        var pollCount = 0;
+        var pollTimer = setInterval(function () {
+          pollCount++;
+          attachVideoEndListeners(window, document);
+          document.querySelectorAll('iframe').forEach(function (ifr) {
+            try {
+              var cw = ifr.contentWindow;
+              var cd = ifr.contentDocument || (cw && cw.document);
+              attachVideoEndListeners(cw, cd);
+              if (cw && cw.H5P && cw.H5P.externalDispatcher && !cw.__xapiHooked) {
+                cw.__xapiHooked = true;
+                cw.H5P.externalDispatcher.on('xAPI', handleXApiEvent);
+              }
+            } catch (e) {}
+          });
+          if (h5pCompletionSent || pollCount > 120) {
+            clearInterval(pollTimer);
+          }
+        }, 1000);
       }).catch(function (err) {
         console.error('Gagal memuat H5P:', err);
         if (loadingEl) {

@@ -76,6 +76,9 @@ class ScormService
         // 2. Keamanan: Hapus file skrip server berbahaya (.php, .phtml, .sh, .exe)
         $this->sanitizeExtractedFiles($destPath);
 
+        // 2b. Patch h5p-adaptor.js jika paket SCORM berasal dari ekspor H5P/Lumi
+        $this->patchH5pAdaptor($destPath);
+
         // 3. Temukan entry point utama (imsmanifest.xml atau HTML launcher)
         $entryRelPath = $this->findLaunchFile($destPath);
 
@@ -204,6 +207,54 @@ class ScormService
             }
         } catch (\Throwable $e) {
             Log::warning('Gagal sanitasi SCORM: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Patch h5p-adaptor.js jika ditemukan di paket SCORM yang diekstrak
+     * agar event xAPI 'answered' di tengah video tidak dianggap sebagai selesai (completed).
+     */
+    public function patchH5pAdaptor(string $dir): void
+    {
+        try {
+            $allFiles = File::allFiles($dir);
+            foreach ($allFiles as $file) {
+                if (strtolower($file->getFilename()) !== 'h5p-adaptor.js') {
+                    continue;
+                }
+
+                $filePath = $file->getPathname();
+                $content = File::get($filePath);
+
+                // Lewati jika sudah di-patch sebelumnya
+                if (str_contains($content, "verb.indexOf('completed')") || str_contains($content, 'verb.indexOf("completed")')) {
+                    continue;
+                }
+
+                if (str_contains($content, 'event.data.statement.result')) {
+                    $replacement = "var verb = event.data && event.data.statement && event.data.statement.verb && event.data.statement.verb.id;\n" .
+                        "  var isSubContent = Boolean(event.data && event.data.statement && ((event.data.statement.object && event.data.statement.object.definition && event.data.statement.object.definition.extensions && event.data.statement.object.definition.extensions['http://h5p.org/x-api/h5p-subContentId']) || (event.data.statement.context && event.data.statement.context.contextActivities && event.data.statement.context.contextActivities.parent)));\n" .
+                        "  if (!isSubContent && verb && (verb.indexOf('completed') !== -1 || verb.indexOf('passed') !== -1)) {\n" .
+                        "    if (event.data.statement.result) {\n" .
+                        "      onCompleted(event.data.statement.result);\n" .
+                        "    } else {\n" .
+                        "      scorm.status(\"set\", \"completed\");\n" .
+                        "    }\n" .
+                        "  }";
+
+                    $patched = preg_replace(
+                        '/if\s*\(\s*event\.data\.statement\.result\s*\)\s*\{\s*onCompleted\s*\(\s*event\.data\.statement\.result\s*\)\s*;?\s*\}/s',
+                        $replacement,
+                        $content
+                    );
+
+                    if ($patched && $patched !== $content) {
+                        File::put($filePath, $patched);
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Gagal mem-patch h5p-adaptor.js pada SCORM: ' . $e->getMessage());
         }
     }
 
