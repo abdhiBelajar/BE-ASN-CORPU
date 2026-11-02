@@ -18,7 +18,7 @@ class SertifikatController extends Controller
             $q->where('pengguna_id', $user->pengguna_id);
         })
         ->with(['pendaftaran.pembelajaran' => function($q) {
-            $q->with(['pembelajaranJp', 'moduls']);
+            $q->with(['pembelajaranJp', 'moduls', 'kategoriKursus']);
         }])
         ->orderBy('tanggal_terbit', 'desc')
         ->get()
@@ -29,6 +29,7 @@ class SertifikatController extends Controller
             if (!$thumb) {
                 $thumb = 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?q=80&w=2070&auto=format&fit=crop';
             }
+            $cooldownInfo = \App\Services\KpkCertificateCooldown::evaluate($pemb, $s->pendaftaran, $s);
             return [
                 'sertifikat_id' => $s->sertifikat_id,
                 'pembelajaran_id' => $s->pendaftaran->pembelajaran_id ?? null,
@@ -40,6 +41,15 @@ class SertifikatController extends Controller
                 'tautan_berkas' => $s->tautan_berkas,
                 'image' => $thumb,
                 'thumbnail_url' => $thumb,
+                'is_kpk' => $cooldownInfo['is_kpk'],
+                'cooldown' => $cooldownInfo['cooldown'],
+                'selesai_pada' => $cooldownInfo['selesai_pada'],
+                'tersedia_pada' => $cooldownInfo['tersedia_pada'],
+                'tersedia_pada_iso' => $cooldownInfo['tersedia_pada_iso'] ?? null,
+                'tersedia_pada_formatted' => $cooldownInfo['tersedia_pada_formatted'],
+                'sisa_jam' => $cooldownInfo['sisa_jam'],
+                'sisa_detik' => $cooldownInfo['sisa_detik'],
+                'cooldown_message' => $cooldownInfo['message'],
             ];
         });
 
@@ -93,6 +103,22 @@ class SertifikatController extends Controller
             ], 403);
         }
 
+        $pembelajaran = $sertifikat->pendaftaran->pembelajaran ?? null;
+        $cooldownInfo = \App\Services\KpkCertificateCooldown::evaluate($pembelajaran, $sertifikat->pendaftaran, $sertifikat);
+        if ($cooldownInfo['cooldown']) {
+            return response()->json([
+                'error' => 'kpk_cooldown',
+                'cooldown' => true,
+                'is_kpk' => true,
+                'selesai_pada' => $cooldownInfo['selesai_pada'],
+                'tersedia_pada' => $cooldownInfo['tersedia_pada'],
+                'tersedia_pada_formatted' => $cooldownInfo['tersedia_pada_formatted'],
+                'sisa_jam' => $cooldownInfo['sisa_jam'],
+                'sisa_detik' => $cooldownInfo['sisa_detik'],
+                'message' => $cooldownInfo['message'],
+            ], 403);
+        }
+
         return $this->generatePdfResponse($sertifikat);
     }
 
@@ -100,7 +126,8 @@ class SertifikatController extends Controller
     {
         $user = $request->user();
 
-        $pendaftaran = \App\Models\PendaftaranPembelajaran::where('pengguna_id', $user->pengguna_id)
+        $pendaftaran = \App\Models\PendaftaranPembelajaran::with(['pembelajaran.kategoriKursus'])
+            ->where('pengguna_id', $user->pengguna_id)
             ->where('pembelajaran_id', $pembelajaranId)
             ->where('status_pendaftaran', 'lulus')
             ->first();
@@ -113,6 +140,22 @@ class SertifikatController extends Controller
             return response()->json([
                 'error' => 'kuesioner_belum_diisi',
                 'message' => 'Anda wajib mengisi kuesioner evaluasi kursus terlebih dahulu sebelum mengunduh sertifikat.'
+            ], 403);
+        }
+
+        $existingCert = Sertifikat::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->first();
+        $cooldownInfo = \App\Services\KpkCertificateCooldown::evaluate($pendaftaran->pembelajaran, $pendaftaran, $existingCert);
+        if ($cooldownInfo['cooldown']) {
+            return response()->json([
+                'error' => 'kpk_cooldown',
+                'cooldown' => true,
+                'is_kpk' => true,
+                'selesai_pada' => $cooldownInfo['selesai_pada'],
+                'tersedia_pada' => $cooldownInfo['tersedia_pada'],
+                'tersedia_pada_formatted' => $cooldownInfo['tersedia_pada_formatted'],
+                'sisa_jam' => $cooldownInfo['sisa_jam'],
+                'sisa_detik' => $cooldownInfo['sisa_detik'],
+                'message' => $cooldownInfo['message'],
             ], 403);
         }
 

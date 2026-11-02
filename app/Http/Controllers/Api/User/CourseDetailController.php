@@ -217,6 +217,9 @@ class CourseDetailController extends Controller
         }
 
         $jplVal = $jpDet ? $jpDet->jp_final : 0;
+        $cooldownInfo = ($pendaftaran && $isPostTestCompleted)
+            ? \App\Services\KpkCertificateCooldown::evaluate($pembelajaran, $pendaftaran, $sertifikatModel)
+            : null;
 
         $data = [
             'pembelajaran_id' => $pembelajaran->pembelajaran_id,
@@ -226,6 +229,7 @@ class CourseDetailController extends Controller
             'kategori' => $pembelajaran->kategori,
             'status' => $pembelajaran->status,
             'butuh_persetujuan' => (bool) $pembelajaran->butuh_persetujuan,
+            'wajib_kode_akses' => (bool) ($pembelajaran->wajib_kode_akses && !empty($pembelajaran->kode_akses)),
             'is_locked_review' => $isCourseLockedReview || $isPendingAccess || $isRejectedAccess,
             'lock_reason' => $lockReason,
             'jpl' => $jplVal,
@@ -260,6 +264,14 @@ class CourseDetailController extends Controller
                         'nip' => $user->nip,
                         'jpl' => $jplVal,
                         'is_kpk' => $pembelajaran->isKpkCourse(),
+                        'cooldown' => $cooldownInfo['cooldown'] ?? false,
+                        'selesai_pada' => $cooldownInfo['selesai_pada'] ?? null,
+                        'tersedia_pada' => $cooldownInfo['tersedia_pada'] ?? null,
+                        'tersedia_pada_iso' => $cooldownInfo['tersedia_pada_iso'] ?? null,
+                        'tersedia_pada_formatted' => $cooldownInfo['tersedia_pada_formatted'] ?? null,
+                        'sisa_jam' => $cooldownInfo['sisa_jam'] ?? 0,
+                        'sisa_detik' => $cooldownInfo['sisa_detik'] ?? 0,
+                        'cooldown_message' => $cooldownInfo['message'] ?? null,
                         'tanggal' => ($sertifikatModel && $sertifikatModel->tanggal_terbit)
                             ? \Carbon\Carbon::parse($sertifikatModel->tanggal_terbit)->translatedFormat('d F Y')
                             : now()->translatedFormat('d F Y')
@@ -304,7 +316,7 @@ class CourseDetailController extends Controller
         // 1. Validasi urutan modul: Semua modul dengan urutan lebih kecil harus sudah selesai materi & kuisnya
         $prevModuls = \App\Models\Modul::where('pembelajaran_id', $id)
             ->where('urutan', '<', $currentModul->urutan)
-            ->with(['materi', 'kuis'])
+            ->with(['materi', 'kuis', 'kuisBerbobot'])
             ->get();
 
         foreach ($prevModuls as $pm) {
@@ -329,6 +341,18 @@ class CourseDetailController extends Controller
                 if (!$isKuisPassed) {
                     return response()->json([
                         'message' => 'Anda harus lulus kuis pada modul sebelumnya terlebih dahulu.'
+                    ], 422);
+                }
+            }
+
+            if ($pm->kuisBerbobot) {
+                $isKbDone = \App\Models\RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
+                    ->where('kuis_id', $pm->kuisBerbobot->kuis_id)
+                    ->exists();
+
+                if (!$isKbDone) {
+                    return response()->json([
+                        'message' => 'Anda harus menyelesaikan kuis berbobot pada modul sebelumnya terlebih dahulu.'
                     ], 422);
                 }
             }

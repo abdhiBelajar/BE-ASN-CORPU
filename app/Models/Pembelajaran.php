@@ -18,6 +18,7 @@ class Pembelajaran extends Model
 
     protected $casts = [
         'butuh_persetujuan' => 'boolean',
+        'wajib_kode_akses' => 'boolean',
     ];
 
     protected $appends = ['thumbnail_url'];

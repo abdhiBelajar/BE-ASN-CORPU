@@ -34,6 +34,7 @@ class PembelajaranController extends Controller
                                 $c->total_peserta = $totalPeserta;
                                 $c->avg_progres = $avgProg;
                                 $c->butuh_persetujuan = (bool) $c->butuh_persetujuan;
+                                $c->wajib_kode_akses = (bool) $c->wajib_kode_akses;
                                 $c->pending_request_count = \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $c->pembelajaran_id)->where('status_persetujuan', 'menunggu')->count();
                                 $c->dapat_dikelola = $user->bisaMengelolaPembelajaran($c);
                                 return $c;
@@ -75,6 +76,8 @@ class PembelajaranController extends Controller
             'nama_narasumber' => 'nullable|string|max:100',
             'nilai_kelulusan' => 'required|numeric|min:0|max:100',
             'butuh_persetujuan' => 'nullable|boolean',
+            'wajib_kode_akses' => 'nullable|boolean',
+            'kode_akses' => 'nullable|string|max:50',
             'tanggal_mulai' => 'nullable|date',
             'tanggal_selesai' => 'nullable|date|after_or_equal:tanggal_mulai',
             'thumbnail' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
@@ -123,6 +126,8 @@ class PembelajaranController extends Controller
             'nama_narasumber' => $request->nama_narasumber,
             'nilai_kelulusan' => $request->nilai_kelulusan,
             'butuh_persetujuan' => $request->boolean('butuh_persetujuan', false),
+            'wajib_kode_akses' => $request->boolean('wajib_kode_akses', false) && filled($request->kode_akses),
+            'kode_akses' => $request->filled('kode_akses') ? trim($request->kode_akses) : null,
             'ringkasan_materi' => $request->ringkasan_materi ?? '-', // Default value, will be updated during approval
             'status' => 'draft',
             'tanggal_mulai' => $request->tanggal_mulai,
@@ -152,6 +157,7 @@ class PembelajaranController extends Controller
         $pembelajaran->jpl = $calculatedJp > 0 ? $calculatedJp : 2;
         $pembelajaran->dapat_dikelola = $user->bisaMengelolaPembelajaran($pembelajaran);
         $pembelajaran->butuh_persetujuan = (bool) $pembelajaran->butuh_persetujuan;
+        $pembelajaran->wajib_kode_akses = (bool) $pembelajaran->wajib_kode_akses;
         $pembelajaran->pending_request_count = \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $pembelajaran->pembelajaran_id)->where('status_persetujuan', 'menunggu')->count();
 
         return response()->json([
@@ -178,6 +184,8 @@ class PembelajaranController extends Controller
             'nama_narasumber' => 'nullable|string|max:100',
             'nilai_kelulusan' => 'sometimes|numeric|min:0|max:100',
             'butuh_persetujuan' => 'nullable|boolean',
+            'wajib_kode_akses' => 'nullable|boolean',
+            'kode_akses' => 'nullable|string|max:50',
             'ringkasan_materi' => 'nullable|string',
             'tanggal_mulai' => 'nullable|date',
             'tanggal_selesai' => 'nullable|date|after_or_equal:tanggal_mulai',
@@ -195,6 +203,18 @@ class PembelajaranController extends Controller
 
         if ($request->has('butuh_persetujuan')) {
             $updateData['butuh_persetujuan'] = $request->boolean('butuh_persetujuan');
+        }
+
+        if ($request->has('kode_akses')) {
+            $trimmedKode = trim((string) $request->input('kode_akses', ''));
+            $updateData['kode_akses'] = $trimmedKode !== '' ? $trimmedKode : null;
+        }
+
+        if ($request->has('wajib_kode_akses')) {
+            $effectiveKode = array_key_exists('kode_akses', $updateData)
+                ? $updateData['kode_akses']
+                : $pembelajaran->kode_akses;
+            $updateData['wajib_kode_akses'] = $request->boolean('wajib_kode_akses') && !empty($effectiveKode);
         }
 
         if ($request->has('kategori_id')) {

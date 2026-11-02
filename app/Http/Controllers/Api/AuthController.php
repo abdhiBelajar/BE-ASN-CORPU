@@ -44,20 +44,29 @@ class AuthController extends Controller
         ]);
 
         $identifier = trim($request->nip);
-        $throttleKey = 'login_failed:' . strtolower($identifier) . '|' . $request->ip();
+        $rawDeviceId = $request->cookie('device_session_id')
+            ?: $request->header('X-Device-Session')
+            ?: '';
+        $cleanDeviceId = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) $rawDeviceId);
+        if (strlen($cleanDeviceId) < 12) {
+            $cleanDeviceId = hash('sha256', ($request->header('User-Agent') ?? 'unknown-agent') . '|' . $request->ip());
+        }
+        $deviceCookie = cookie('device_session_id', $cleanDeviceId, 60 * 24 * 365, '/', null, false, false, false, 'Lax');
+
+        $throttleKey = 'login_failed_device:' . $cleanDeviceId;
         $maxAttempts = 3;
         $lockoutSeconds = 180; // 3 menit waktu tunggu setelah 3 kali gagal
 
-        // Cek jika akun/IP sedang dalam masa lockout akibat 3x salah password
+        // Cek jika perangkat/browser sedang dalam masa lockout akibat 3x gagal login
         if (RateLimiter::tooManyAttempts($throttleKey, $maxAttempts)) {
             $seconds = RateLimiter::availableIn($throttleKey);
             $minutes = ceil($seconds / 60);
             return response()->json([
-                'message' => "Terlalu banyak percobaan login yang gagal. Akun Anda dikunci sementara. Silakan tunggu {$minutes} menit ({$seconds} detik) sebelum mencoba kembali.",
+                'message' => "Terlalu banyak percobaan login yang gagal pada perangkat ini. Akses login dikunci sementara. Silakan tunggu {$minutes} menit ({$seconds} detik) sebelum mencoba kembali.",
                 'retry_after' => $seconds,
                 'remaining_attempts' => 0,
                 'locked' => true,
-            ], 429)->header('Retry-After', $seconds);
+            ], 429)->header('Retry-After', $seconds)->withCookie($deviceCookie);
         }
 
         $pengguna = Pengguna::where('nip', $identifier)
@@ -105,18 +114,18 @@ class AuthController extends Controller
                 $seconds = RateLimiter::availableIn($throttleKey);
                 $minutes = ceil($seconds / 60);
                 return response()->json([
-                    'message' => "Kata sandi salah. Anda telah mencapai batas maksimal {$maxAttempts} kali percobaan. Akun Anda dikunci sementara, silakan tunggu {$minutes} menit ({$seconds} detik) sebelum mencoba kembali.",
+                    'message' => "Kata sandi atau NIP salah. Anda telah mencapai batas maksimal {$maxAttempts} kali percobaan pada perangkat ini. Akses login dikunci sementara, silakan tunggu {$minutes} menit ({$seconds} detik) sebelum mencoba kembali.",
                     'retry_after' => $seconds,
                     'remaining_attempts' => 0,
                     'locked' => true,
-                ], 429)->header('Retry-After', $seconds);
+                ], 429)->header('Retry-After', $seconds)->withCookie($deviceCookie);
             }
 
             return response()->json([
-                'message' => "NIP atau kata sandi salah. Sisa kesempatan mencoba: {$remaining} kali lagi. Jika ini pertama kali Anda masuk atau Anda lupa kata sandi, gunakan \"Lupa Kata Sandi\".",
+                'message' => "NIP atau kata sandi salah. Sisa kesempatan mencoba pada perangkat ini: {$remaining} kali lagi. Jika ini pertama kali Anda masuk atau Anda lupa kata sandi, gunakan \"Lupa Kata Sandi\".",
                 'remaining_attempts' => $remaining,
                 'locked' => false,
-            ], 401);
+            ], 401)->withCookie($deviceCookie);
         }
 
         // Login sukses, bersihkan counter kegagalan
@@ -170,7 +179,7 @@ class AuthController extends Controller
             'access_token' => $token,
             'token_type' => 'Bearer',
             'user' => $userData
-        ]);
+        ])->withCookie($deviceCookie);
     }
 
     public function me(Request $request)

@@ -206,13 +206,50 @@ class H5pService
         frameCss: 'https://cdn.jsdelivr.net/npm/h5p-standalone@3.7.0/dist/styles/h5p.css'
       };
 
+      function pauseAllH5pMedia() {
+        try {
+          document.querySelectorAll('video, audio').forEach(function (m) { m.pause(); });
+          document.querySelectorAll('iframe').forEach(function (ifr) {
+            try {
+              if (ifr.contentDocument) {
+                ifr.contentDocument.querySelectorAll('video, audio').forEach(function (m) { m.pause(); });
+              }
+              if (ifr.contentWindow && ifr.contentWindow.H5P && Array.isArray(ifr.contentWindow.H5P.instances)) {
+                ifr.contentWindow.H5P.instances.forEach(function (inst) {
+                  if (inst && inst.video && typeof inst.video.pause === 'function') inst.video.pause();
+                  if (inst && typeof inst.pause === 'function') inst.pause();
+                });
+              }
+            } catch (e) {}
+          });
+          if (window.H5P && Array.isArray(window.H5P.instances)) {
+            window.H5P.instances.forEach(function (inst) {
+              if (inst && inst.video && typeof inst.video.pause === 'function') inst.video.pause();
+              if (inst && typeof inst.pause === 'function') inst.pause();
+            });
+          }
+        } catch (e) {}
+      }
+
+      window.addEventListener('message', function (ev) {
+        if (ev.data && (ev.data.action === 'pause' || ev.data === 'pause')) {
+          pauseAllH5pMedia();
+        }
+      });
+
+      document.addEventListener('visibilitychange', function () {
+        if (document.hidden) {
+          pauseAllH5pMedia();
+        }
+      });
+
       new H5PClass(el, options).then(function () {
         hideLoading();
         if (window.H5P && window.H5P.externalDispatcher) {
           window.H5P.externalDispatcher.on('xAPI', function (event) {
             if (event) {
               var verb = (event.getVerb && event.getVerb()) || (event.data && event.data.statement && event.data.statement.verb && event.data.statement.verb.id);
-              if (verb === 'completed' || verb === 'passed' || String(verb).indexOf('completed') !== -1 || String(verb).indexOf('passed') !== -1) {
+              if (verb === 'completed' || verb === 'passed' || verb === 'answered' || String(verb).indexOf('completed') !== -1 || String(verb).indexOf('passed') !== -1) {
                 window.parent.postMessage({ event: 'h5p-completed' }, '*');
               }
             }

@@ -204,6 +204,41 @@ class KuisController extends Controller
             $jawabanUser = $request->jawaban; // array of ['soal_kuis_id' => x, 'jawaban' => 'A' atau 'KATA' atau ['telur', 'insang']]
             $soalList = $kuis->soalKuis->keyBy('soal_kuis_id');
 
+            // Validasi Pre-Test: Seluruh soal wajib dijawab (tidak boleh ada yang kosong)
+            if ($kuis->tipe_kuis === 'pre_test') {
+                $answeredMap = [];
+                foreach ($jawabanUser as $j) {
+                    $sId = $j['soal_kuis_id'] ?? null;
+                    if ($sId !== null) {
+                        $answeredMap[$sId] = $j['jawaban'] ?? null;
+                    }
+                }
+
+                foreach ($kuis->soalKuis as $soalItem) {
+                    $ansVal = $answeredMap[$soalItem->soal_kuis_id] ?? null;
+                    if ($soalItem->tipe_soal === 'drag_drop') {
+                        $pilihan = is_string($soalItem->pilihan_jawaban_json)
+                            ? json_decode($soalItem->pilihan_jawaban_json, true)
+                            : $soalItem->pilihan_jawaban_json;
+                        $requiredBlanks = isset($pilihan['blanks']) && is_array($pilihan['blanks']) ? count($pilihan['blanks']) : 1;
+                        $filledBlanks = is_array($ansVal)
+                            ? count(array_filter($ansVal, fn($v) => trim((string) $v) !== ''))
+                            : 0;
+                        if ($filledBlanks < $requiredBlanks) {
+                            return response()->json([
+                                'message' => 'Seluruh soal Pre-Test wajib diisi. Jawaban tidak boleh ada yang kosong.'
+                            ], 422);
+                        }
+                    } else {
+                        if (is_null($ansVal) || trim((string) $ansVal) === '') {
+                            return response()->json([
+                                'message' => 'Seluruh soal Pre-Test wajib diisi. Jawaban tidak boleh ada yang kosong.'
+                            ], 422);
+                        }
+                    }
+                }
+            }
+
             $totalBobot = 0;
             $skorDidapat = 0;
 

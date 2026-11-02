@@ -17,6 +17,7 @@ class PendaftaranPembelajaran extends Model
     protected $casts = [
         'disetujui_pada' => 'datetime',
         'terdaftar_pada' => 'datetime',
+        'diselesaikan_pada' => 'datetime',
     ];
 
     public function isDisetujui(): bool

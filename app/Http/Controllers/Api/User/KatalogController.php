@@ -130,6 +130,7 @@ class KatalogController extends Controller
                 'jpl' => $jp ? ($jp->jp_final ?? $jp->jp_dihitung_sistem ?? 0) : 0,
                 'modules' => $item->modul_count,
                 'butuh_persetujuan' => (bool) $item->butuh_persetujuan,
+                'wajib_kode_akses' => (bool) ($item->wajib_kode_akses && !empty($item->kode_akses)),
                 'isEnrolled' => $isEnrolled,
                 'request_status' => $statusPersetujuan, // 'menunggu' | 'disetujui' | 'ditolak' | null
                 'catatan_request' => $pendaftaranUser?->catatan_request,
@@ -201,6 +202,15 @@ class KatalogController extends Controller
             }
             // Jika sebelumnya ditolak, izinkan mengajukan ulang (re-apply)
             if ($existingPendaftaran->status_persetujuan === 'ditolak') {
+                if ($pembelajaran->wajib_kode_akses && !empty($pembelajaran->kode_akses)) {
+                    $inputKode = trim((string) $request->input('kode_akses', ''));
+                    if ($inputKode === '' || strtolower($inputKode) !== strtolower(trim((string) $pembelajaran->kode_akses))) {
+                        return response()->json([
+                            'message' => 'Kode akses kursus salah atau belum dimasukkan. Silakan tanyakan kode akses kepada Admin Komunitas terkait.',
+                            'requires_access_code' => true,
+                        ], 422);
+                    }
+                }
                 $existingPendaftaran->update([
                     'status_persetujuan' => 'menunggu',
                     'catatan_request' => $request->input('catatan_request'),
@@ -211,6 +221,17 @@ class KatalogController extends Controller
                     'message' => 'Permintaan akses berhasil diajukan ulang ke Admin Komunitas.',
                     'status_persetujuan' => 'menunggu'
                 ]);
+            }
+        }
+
+        // Validasi Kode Akses Kursus jika diaktifkan oleh Admin Komunitas
+        if ($pembelajaran->wajib_kode_akses && !empty($pembelajaran->kode_akses)) {
+            $inputKode = trim((string) $request->input('kode_akses', ''));
+            if ($inputKode === '' || strtolower($inputKode) !== strtolower(trim((string) $pembelajaran->kode_akses))) {
+                return response()->json([
+                    'message' => 'Kode akses kursus salah atau belum dimasukkan. Silakan tanyakan kode akses kepada Admin Komunitas terkait.',
+                    'requires_access_code' => true,
+                ], 422);
             }
         }
 

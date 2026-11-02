@@ -299,6 +299,7 @@ class PostTestController extends Controller
 
             if ($apakahLulus) {
                 $sertifikatModel = Sertifikat::where('pendaftaran_id', $lockedPendaftaran->pendaftaran_id)->first();
+                $cooldownInfo = \App\Services\KpkCertificateCooldown::evaluate($pembelajaran, $lockedPendaftaran, $sertifikatModel);
                 $responseData['sertifikat'] = [
                     'sertifikat_id' => $sertifikatModel->sertifikat_id ?? null,
                     'nomor_sertifikat' => $sertifikatModel->nomor_sertifikat ?? null,
@@ -306,7 +307,15 @@ class PostTestController extends Controller
                     'nama_peserta' => $user->nama_lengkap,
                     'nip' => $user->nip,
                     'jpl' => $jpl,
-                    'is_kpk' => $pembelajaran ? $pembelajaran->isKpkCourse() : false,
+                    'is_kpk' => $cooldownInfo['is_kpk'],
+                    'cooldown' => $cooldownInfo['cooldown'],
+                    'selesai_pada' => $cooldownInfo['selesai_pada'],
+                    'tersedia_pada' => $cooldownInfo['tersedia_pada'],
+                    'tersedia_pada_iso' => $cooldownInfo['tersedia_pada_iso'] ?? null,
+                    'tersedia_pada_formatted' => $cooldownInfo['tersedia_pada_formatted'],
+                    'sisa_jam' => $cooldownInfo['sisa_jam'],
+                    'sisa_detik' => $cooldownInfo['sisa_detik'],
+                    'cooldown_message' => $cooldownInfo['message'],
                     'tanggal' => now()->translatedFormat('d F Y')
                 ];
             }
