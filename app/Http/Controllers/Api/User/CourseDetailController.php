@@ -67,7 +67,8 @@ class CourseDetailController extends Controller
         $isPostTestCompleted = ($pendaftaran && $isApproved) && (
             in_array($pendaftaran->status_pendaftaran, ['lulus', 'selesai']) ||
             !is_null($passedPostTest) ||
-            !is_null($sertifikatModel)
+            !is_null($sertifikatModel) ||
+            (!$pembelajaran->postTest && (float) ($pendaftaran->persentase_progres ?? 0) >= 100)
         );
         $isSyllabus100 = ($pendaftaran && $isApproved) && (
             (float) ($pendaftaran->persentase_progres ?? 0) >= 100 || $isPostTestCompleted
@@ -408,39 +409,14 @@ class CourseDetailController extends Controller
             $q->where('pembelajaran_id', $id);
         })->count();
 
-        $totalKuis = \App\Models\Kuis::whereHas('modul', function($q) use ($id) {
-            $q->where('pembelajaran_id', $id);
-        })->count();
-
-        $materiSelesai = ProgresMateri::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
-            ->where('apakah_selesai', true)
-            ->count();
-
-        $kuisLulus = \App\Models\RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
-            ->where('apakah_lulus', true)
-            ->distinct('kuis_id')
-            ->count('kuis_id');
-
-        $totalItem = $totalMateri + $totalKuis;
-        $itemSelesai = $materiSelesai + $kuisLulus;
-
-        $persentase = $totalItem > 0 ? round(($itemSelesai / $totalItem) * 100) : 0;
-
-        $pendaftaran->persentase_progres = $persentase;
-
-        // Jika progres mencapai 100%, ubah status jika belum menunggu post test
-        if ($persentase >= 100 && in_array($pendaftaran->status_pendaftaran, ['terdaftar', 'sedang_berjalan'])) {
-            $pendaftaran->status_pendaftaran = 'menunggu_post_test';
-        } elseif ($persentase > 0 && $pendaftaran->status_pendaftaran === 'terdaftar') {
-            $pendaftaran->status_pendaftaran = 'sedang_berjalan';
-        }
-
-        $pendaftaran->save();
+        // Sinkronisasi progres secara terpusat melalui CourseProgressService
+        \App\Services\CourseProgressService::syncUserProgress($pendaftaran);
+        $pendaftaran->refresh();
 
         return response()->json([
             'message' => 'Materi berhasil ditandai selesai',
             'data' => [
-                'progress' => $persentase,
+                'progress' => (float)$pendaftaran->persentase_progres,
                 'status_pendaftaran' => $pendaftaran->status_pendaftaran
             ]
         ]);

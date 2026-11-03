@@ -85,8 +85,8 @@ class ValidasiPembelajaranController extends Controller
                     'dipublikasikan_pada' => now()
                 ]);
 
-                // Reset status kelulusan peserta jika ada modul/soal post-test yang diedit dan divalidasi
-                \App\Services\CourseProgressService::resetCourseCompletionAfterApproval($pembelajaran->pembelajaran_id);
+                // Sinkronisasi status dan progres peserta tanpa menghapus arsip riwayat kelulusan
+                \App\Services\CourseProgressService::syncCourseParticipants($pembelajaran->pembelajaran_id);
             } else {
                 $pembelajaran->update([
                     'status' => 'ditolak'

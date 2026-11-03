@@ -21,14 +21,20 @@ class CourseProgressService
     {
         $pembelajaranId = $pendaftaran->pembelajaran_id;
 
+        $pembelajaran = $pendaftaran->pembelajaran ?: \App\Models\Pembelajaran::find($pembelajaranId);
+        $hasPostTest = \App\Models\PostTest::where('pembelajaran_id', $pembelajaranId)->exists();
+
         // Ambil ID semua materi aktif dalam pembelajaran ini
         $courseMateriIds = Materi::whereHas('modul', function($q) use ($pembelajaranId) {
             $q->where('pembelajaran_id', $pembelajaranId);
         })->pluck('materi_id');
 
-        // Ambil ID semua kuis modul dalam pembelajaran ini
+        // Ambil ID kuis modul (evaluasi modul & kuis berbobot) dalam pembelajaran ini
         $courseKuisIds = Kuis::whereHas('modul', function($q) use ($pembelajaranId) {
             $q->where('pembelajaran_id', $pembelajaranId);
+        })->where(function($q) {
+            $q->whereNull('tipe_kuis')
+              ->orWhereIn('tipe_kuis', ['evaluasi_modul', 'kuis_berbobot']);
         })->pluck('kuis_id');
 
         $totalItem = $courseMateriIds->count() + $courseKuisIds->count();
@@ -39,7 +45,7 @@ class CourseProgressService
             ->whereIn('materi_id', $courseMateriIds)
             ->count();
 
-        // Kuis yang sudah lulus pada kursus ini
+        // Kuis yang sudah diselesaikan atau lulus pada kursus ini
         $kuisLulus = RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
             ->where('apakah_lulus', true)
             ->whereIn('kuis_id', $courseKuisIds)
@@ -57,42 +63,50 @@ class CourseProgressService
             $isDirty = true;
         }
 
-        // Jika persentase progres belum mencapai 100%:
-        // Walaupun peserta sebelumnya berstatus lulus / selesai, status tersebut harus dihapus
-        // dan diubah menjadi sedang_berjalan / terdaftar agar peserta melanjutkan pembelajaran modul baru.
+        // Cek kelulusan post test atau sertifikat resmi yang telah terbit sebelumnya
+        $hasPassedPostTest = RiwayatPostTest::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
+            ->where('apakah_lulus', true)
+            ->exists()
+            || Sertifikat::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->exists()
+            || in_array($pendaftaran->status_pendaftaran, ['lulus', 'selesai']);
+
         if ($persentase < 100) {
-            if (in_array($pendaftaran->status_pendaftaran, ['lulus', 'selesai', 'menunggu_post_test'])) {
-                $pendaftaran->status_pendaftaran = ($persentase > 0) ? 'sedang_berjalan' : 'terdaftar';
-                $pendaftaran->diselesaikan_pada = null;
-                $isDirty = true;
-
-                // Hapus sertifikat & riwayat post test yang sebelumnya agar peserta mengulang post test setelah 100%
-                Sertifikat::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->delete();
-                RiwayatPostTest::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->delete();
-            }
-        } elseif ($persentase >= 100) {
-            // Cek apakah ada riwayat kelulusan post test yang sah atau sertifikat yang telah terbit
-            $hasPassedPostTest = RiwayatPostTest::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
-                ->where('apakah_lulus', true)
-                ->exists()
-                || Sertifikat::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->exists()
-                || in_array($pendaftaran->status_pendaftaran, ['lulus', 'selesai']);
-
+            // Jangan hapus sertifikat atau riwayat kelulusan peserta yang sudah sah terbit
             if (!$hasPassedPostTest) {
-                // Jika belum lulus post test yang aktif (atau post test direset karena modul diedit)
-                if ($pendaftaran->status_pendaftaran !== 'menunggu_post_test') {
-                    $pendaftaran->status_pendaftaran = 'menunggu_post_test';
+                $newStatus = ($persentase > 0) ? 'sedang_berjalan' : 'terdaftar';
+                if ($pendaftaran->status_pendaftaran !== $newStatus) {
+                    $pendaftaran->status_pendaftaran = $newStatus;
                     $pendaftaran->diselesaikan_pada = null;
                     $isDirty = true;
-
-                    // Hapus sertifikat jika belum lulus post test yang sah
-                    Sertifikat::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->delete();
                 }
-            } else {
-                // Jika sudah ada riwayat post test lulus yang sah atau sertifikat
+            }
+        } else {
+            // Jika kurikulum silabus materi & kuis sudah mencapai 100%
+            if (!$hasPostTest) {
+                // Kursus tanpa post test: peserta langsung lulus setelah menyelesaikan silabus
                 if ($pendaftaran->status_pendaftaran !== 'lulus') {
                     $pendaftaran->status_pendaftaran = 'lulus';
+                    if (!$pendaftaran->diselesaikan_pada) {
+                        $pendaftaran->diselesaikan_pada = now();
+                    }
                     $isDirty = true;
+                }
+            } else {
+                // Kursus memiliki post test
+                if (!$hasPassedPostTest) {
+                    if ($pendaftaran->status_pendaftaran !== 'menunggu_post_test') {
+                        $pendaftaran->status_pendaftaran = 'menunggu_post_test';
+                        $pendaftaran->diselesaikan_pada = null;
+                        $isDirty = true;
+                    }
+                } else {
+                    if ($pendaftaran->status_pendaftaran !== 'lulus') {
+                        $pendaftaran->status_pendaftaran = 'lulus';
+                        if (!$pendaftaran->diselesaikan_pada) {
+                            $pendaftaran->diselesaikan_pada = now();
+                        }
+                        $isDirty = true;
+                    }
                 }
             }
         }
@@ -105,33 +119,12 @@ class CourseProgressService
     }
 
     /**
-     * Reset status kelulusan seluruh peserta setelah modul/kursus diedit dan divalidasi oleh Admin BKPSDM.
-     * Peserta yang sebelumnya sudah lulus harus mengulang Post Test (dan materi baru jika ada penambahan).
+     * Sinkronisasi status kelulusan peserta saat modul diperbarui tanpa menghapus arsip sah.
      */
     public static function resetCourseCompletionAfterApproval($pembelajaranId)
     {
-        $pendaftarans = PendaftaranPembelajaran::where('pembelajaran_id', $pembelajaranId)->get();
-
-        foreach ($pendaftarans as $pendaftaran) {
-            // Hapus riwayat post test lama karena ada perubahan modul/materi/soal baru
-            RiwayatPostTest::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->delete();
-
-            // Hapus sertifikat lama yang pernah diterbitkan
-            Sertifikat::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->delete();
-
-            // Reset timestamp penyelesaian
-            $pendaftaran->diselesaikan_pada = null;
-
-            // Jika sebelumnya sudah lulus / selesai, kembalikan ke status aktif
-            if (in_array($pendaftaran->status_pendaftaran, ['lulus', 'selesai'])) {
-                $pendaftaran->status_pendaftaran = 'sedang_berjalan';
-            }
-
-            $pendaftaran->save();
-
-            // Sinkronisasi ulang persentase progres dan status kelulusan terbaru
-            self::syncUserProgress($pendaftaran);
-        }
+        // Tetap pertahankan riwayat dan sertifikat yang sah untuk menjaga integritas data peserta
+        self::syncCourseParticipants($pembelajaranId);
     }
 
     /**
