@@ -165,6 +165,7 @@ Route::middleware(['auth:sanctum', 'role:peserta'])->prefix('user')->group(funct
     Route::post('/courses/{id}/mark-read', [\App\Http\Controllers\Api\User\CourseDetailController::class, 'markRead']);
     Route::post('/courses/{id}/ulasan', [\App\Http\Controllers\Api\User\CourseDetailController::class, 'submitUlasan']);
     Route::post('/courses/{pembelajaran_id}/materi/{materi_id}/read', [\App\Http\Controllers\Api\User\CourseDetailController::class, 'markMateriAsRead']);
+    Route::get('/courses/{pembelajaran_id}/materi/{materi_id}/download', [\App\Http\Controllers\Api\User\CourseDetailController::class, 'downloadMateri']);
 
     // Post Test, Kuis, Pre-Test & Sertifikat
     Route::get('/courses/{pembelajaran_id}/modul/{modul_id}/kuis/{kuis_id}', [\App\Http\Controllers\Api\User\KuisController::class, 'show']);

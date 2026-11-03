@@ -79,10 +79,13 @@ class KuesionerController extends Controller
                 $answeredWajibCount++;
             }
         }
-        $sudahMengisi = count($wajibIds) === 0
-            || ($answeredWajibCount >= count($wajibIds))
-            || $rawAnswers->count() > 0
-            || $ulasan !== null;
+        if (count($wajibIds) > 0) {
+            $sudahMengisi = ($answeredWajibCount >= count($wajibIds))
+                || $rawAnswers->count() > 0
+                || $ulasan !== null;
+        } else {
+            $sudahMengisi = $rawAnswers->count() > 0 || $ulasan !== null;
+        }
 
         return response()->json([
             'message' => 'Kuesioner berhasil diambil',
