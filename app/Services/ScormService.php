@@ -234,7 +234,16 @@ class ScormService
                 if (str_contains($content, 'event.data.statement.result')) {
                     $replacement = "var verb = event.data && event.data.statement && event.data.statement.verb && event.data.statement.verb.id;\n" .
                         "  var isSubContent = Boolean(event.data && event.data.statement && ((event.data.statement.object && event.data.statement.object.definition && event.data.statement.object.definition.extensions && event.data.statement.object.definition.extensions['http://h5p.org/x-api/h5p-subContentId']) || (event.data.statement.context && event.data.statement.context.contextActivities && event.data.statement.context.contextActivities.parent)));\n" .
-                        "  if (!isSubContent && verb && (verb.indexOf('completed') !== -1 || verb.indexOf('passed') !== -1)) {\n" .
+                        "  var inst = (window.H5P && Array.isArray(window.H5P.instances)) ? window.H5P.instances[0] : null;\n" .
+                        "  var vidEl = document.querySelector('video');\n" .
+                        "  var hasVideo = Boolean((inst && inst.video) || vidEl);\n" .
+                        "  var videoAtEnd = true;\n" .
+                        "  if (hasVideo) {\n" .
+                        "    var dur = (inst && typeof inst.getDuration === 'function' ? Number(inst.getDuration()) : 0) || (inst && inst.video && typeof inst.video.getDuration === 'function' ? Number(inst.video.getDuration()) : 0) || (vidEl && vidEl.duration > 0 ? Number(vidEl.duration) : 0);\n" .
+                        "    var cur = (inst && inst.video && typeof inst.video.getCurrentTime === 'function' ? Number(inst.video.getCurrentTime()) : 0) || (vidEl ? Number(vidEl.currentTime) : 0);\n" .
+                        "    videoAtEnd = dur > 0 && (cur >= dur - 1.5 || Boolean(vidEl && vidEl.ended));\n" .
+                        "  }\n" .
+                        "  if (videoAtEnd && !isSubContent && verb && (verb.indexOf('completed') !== -1 || verb.indexOf('passed') !== -1)) {\n" .
                         "    if (event.data.statement.result) {\n" .
                         "      onCompleted(event.data.statement.result);\n" .
                         "    } else {\n" .

@@ -256,8 +256,95 @@ class H5pService
           if (typeof inst.hasUncompletedRequiredInteractions === 'function' && inst.hasUncompletedRequiredInteractions()) {
             return false;
           }
+          if (Array.isArray(inst.interactions)) {
+            for (var i = 0; i < inst.interactions.length; i++) {
+              var inter = inst.interactions[i];
+              if (inter && typeof inter.getRequiresCompletion === 'function' && inter.getRequiresCompletion()) {
+                if (typeof inter.hasFullScore === 'function' && !inter.hasFullScore()) {
+                  return false;
+                }
+              }
+            }
+          }
         } catch (e) {}
         return true;
+      }
+
+      function isVideoPlaybackAtEnd(rootWin, rootDoc) {
+        if (!rootWin || !rootDoc) return false;
+        try {
+          var inst = rootWin.H5P && Array.isArray(rootWin.H5P.instances) ? rootWin.H5P.instances[0] : null;
+          var vidEl = rootDoc.querySelector('video');
+          var hasH5pVideo = Boolean(inst && inst.video);
+
+          if (!hasH5pVideo && !vidEl) {
+            return true;
+          }
+
+          var duration = 0;
+          var currentTime = 0;
+
+          if (inst && typeof inst.getDuration === 'function') {
+            duration = Number(inst.getDuration()) || 0;
+          }
+          if (!duration && inst && inst.video && typeof inst.video.getDuration === 'function') {
+            duration = Number(inst.video.getDuration()) || 0;
+          }
+          if (!duration && vidEl && vidEl.duration > 0 && isFinite(vidEl.duration)) {
+            duration = Number(vidEl.duration) || 0;
+          }
+
+          if (inst && inst.video && typeof inst.video.getCurrentTime === 'function') {
+            currentTime = Number(inst.video.getCurrentTime()) || 0;
+          }
+          if (vidEl && vidEl.currentTime > currentTime) {
+            currentTime = Number(vidEl.currentTime) || 0;
+          }
+
+          if (duration <= 0) {
+            return false;
+          }
+
+          if (vidEl && vidEl.ended && currentTime >= duration - 2) {
+            return true;
+          }
+
+          return currentTime >= duration - 1.5;
+        } catch (e) {
+          return false;
+        }
+      }
+
+      function canCompleteAllContexts() {
+        var contexts = [{ win: window, doc: document }];
+        document.querySelectorAll('iframe').forEach(function (ifr) {
+          try {
+            var cw = ifr.contentWindow;
+            var cd = ifr.contentDocument || (cw && cw.document);
+            if (cw && cd) {
+              contexts.push({ win: cw, doc: cd });
+            }
+          } catch (e) {}
+        });
+
+        var foundH5pOrVideo = false;
+        for (var i = 0; i < contexts.length; i++) {
+          var ctx = contexts[i];
+          var instances = (ctx.win.H5P && Array.isArray(ctx.win.H5P.instances)) ? ctx.win.H5P.instances : [];
+          var hasVid = Boolean(ctx.doc.querySelector('video'));
+          if (instances.length > 0 || hasVid) {
+            foundH5pOrVideo = true;
+            if (!isVideoPlaybackAtEnd(ctx.win, ctx.doc)) {
+              return false;
+            }
+            for (var j = 0; j < instances.length; j++) {
+              if (!canCompleteInstance(instances[j])) {
+                return false;
+              }
+            }
+          }
+        }
+        return foundH5pOrVideo;
       }
 
       function attachVideoEndListeners(rootWin, rootDoc) {
@@ -269,9 +356,10 @@ class H5pService
               inst.__completionHooked = true;
               if (inst.video && typeof inst.video.on === 'function') {
                 inst.video.on('stateChange', function (ev) {
-                  var state = ev && typeof ev.data !== 'undefined' ? Number(ev.data) : -1;
-                  if (state === 0 && canCompleteInstance(inst)) {
-                    notifyParentCompleted();
+                  if (ev && typeof ev.data === 'number' && ev.data === 0) {
+                    if (isVideoPlaybackAtEnd(rootWin, rootDoc) && canCompleteInstance(inst)) {
+                      notifyParentCompleted();
+                    }
                   }
                 });
               }
@@ -283,14 +371,14 @@ class H5pService
             vid.__completionHooked = true;
             vid.addEventListener('ended', function () {
               var inst = rootWin.H5P && Array.isArray(rootWin.H5P.instances) ? rootWin.H5P.instances[0] : null;
-              if (canCompleteInstance(inst)) {
+              if (isVideoPlaybackAtEnd(rootWin, rootDoc) && canCompleteInstance(inst)) {
                 notifyParentCompleted();
               }
             });
             vid.addEventListener('timeupdate', function () {
-              if (vid.duration > 0 && vid.currentTime >= vid.duration - 0.35) {
+              if (vid.duration > 0 && vid.currentTime >= vid.duration - 0.5) {
                 var inst = rootWin.H5P && Array.isArray(rootWin.H5P.instances) ? rootWin.H5P.instances[0] : null;
-                if (canCompleteInstance(inst)) {
+                if (isVideoPlaybackAtEnd(rootWin, rootDoc) && canCompleteInstance(inst)) {
                   notifyParentCompleted();
                 }
               }
@@ -317,6 +405,11 @@ class H5pService
             (stmt.result.score && Number(stmt.result.score.scaled) >= 1)
           )
         );
+
+        // Gerbang Mutlak: Untuk Video Interaktif, tolak semua sinyal xAPI jika durasi video belum mencapai akhir
+        if (!canCompleteAllContexts()) {
+          return;
+        }
 
         if (isSummaryTask && isResultCompleted) {
           notifyParentCompleted();

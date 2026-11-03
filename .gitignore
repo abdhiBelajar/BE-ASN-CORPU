@@ -50,6 +50,7 @@ public/*.pem
 .phpunit.result.cache
 /.phpunit.cache
 
+
 # ===============================
 # 5. Dependency & Build
 # ===============================
@@ -75,3 +76,7 @@ Thumbs.db
 !/database/seeders/.gitkeep
 !/database/seeders/AdminBkpsdmSeeder.php
 
+# ===============================
+# 8. Firebase
+# ===============================
+/storage/app/firebase/
