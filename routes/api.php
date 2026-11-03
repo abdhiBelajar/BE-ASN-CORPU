@@ -18,10 +18,10 @@ use App\Http\Controllers\Api\Root\BackupDatabaseController;
 use App\Http\Controllers\Api\Root\EFileController;
 
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
-Route::post('/forgot-password/check-nip', [AuthController::class, 'checkNip'])->middleware('throttle:30,1');
+Route::post('/forgot-password/check-nip', [AuthController::class, 'checkNip'])->middleware('throttle:check-nip');
 Route::post('/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:lupa-sandi');
-Route::post('/forgot-password/verify', [AuthController::class, 'verifyOtp'])->middleware('throttle:6,1');
-Route::post('/forgot-password/resend', [AuthController::class, 'resendOtp'])->middleware('throttle:6,1');
+Route::post('/forgot-password/verify', [AuthController::class, 'verifyOtp'])->middleware('throttle:verify-otp');
+Route::post('/forgot-password/resend', [AuthController::class, 'resendOtp'])->middleware('throttle:resend-otp');
 Route::post('/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:reset-sandi');
 
 // Verifikasi Sertifikat Publik (Bisa diakses tanpa login saat QR Code discan)

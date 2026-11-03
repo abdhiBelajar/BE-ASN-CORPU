@@ -26,13 +26,44 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(60)->by($r->ip()),
         ]);
 
-        RateLimiter::for('lupa-sandi', fn (Request $r) => [
-            Limit::perMinute(3)->by(strtolower((string) $r->input('nip')).'|'.$r->ip()),
-            Limit::perHour(20)->by($r->ip()),
-        ]);
+        RateLimiter::for('check-nip', function (Request $r) {
+            $nip = trim((string) $r->input('nip'));
+            if ($nip !== '') {
+                return Limit::perMinute(30)->by('check_nip:nip:' . strtolower($nip));
+            }
+            return Limit::perMinute(60)->by('check_nip:ip:' . $r->ip());
+        });
 
-        RateLimiter::for('reset-sandi', fn (Request $r) => [
-            Limit::perMinute(5)->by(strtolower((string) $r->input('nip')).'|'.$r->ip()),
-        ]);
+        RateLimiter::for('lupa-sandi', function (Request $r) {
+            $nip = trim((string) $r->input('nip'));
+            if ($nip !== '') {
+                return Limit::perMinute(3)->by('lupa_sandi:nip:' . strtolower($nip));
+            }
+            return Limit::perMinute(5)->by('lupa_sandi:ip:' . $r->ip());
+        });
+
+        RateLimiter::for('verify-otp', function (Request $r) {
+            $nip = trim((string) $r->input('nip'));
+            if ($nip !== '') {
+                return Limit::perMinute(10)->by('verify_otp:nip:' . strtolower($nip));
+            }
+            return Limit::perMinute(10)->by('verify_otp:ip:' . $r->ip());
+        });
+
+        RateLimiter::for('resend-otp', function (Request $r) {
+            $nip = trim((string) $r->input('nip'));
+            if ($nip !== '') {
+                return Limit::perMinute(5)->by('resend_otp:nip:' . strtolower($nip));
+            }
+            return Limit::perMinute(5)->by('resend_otp:ip:' . $r->ip());
+        });
+
+        RateLimiter::for('reset-sandi', function (Request $r) {
+            $nip = trim((string) $r->input('nip'));
+            if ($nip !== '') {
+                return Limit::perMinute(5)->by('reset_sandi:nip:' . strtolower($nip));
+            }
+            return Limit::perMinute(5)->by('reset_sandi:ip:' . $r->ip());
+        });
     }
 }

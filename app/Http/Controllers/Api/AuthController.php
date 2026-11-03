@@ -459,29 +459,32 @@ class AuthController extends Controller
 
         $email = strtolower(trim($request->email));
         $nip = $request->filled('nip') ? trim($request->nip) : null;
-        $identifier = $nip ?: ($email ?: $request->ip());
+        // Lockout hanya berbasis akun (NIP atau Email), jangan pernah mengunci IP bersama
+        $identifier = $nip ? strtolower($nip) : ($email ? strtolower($email) : null);
 
-        $verifyLockKey = 'otp_verify_lockout:' . strtolower($identifier);
-        $resendLockKey = 'otp_resend_lockout:' . strtolower($identifier);
+        if ($identifier) {
+            $verifyLockKey = 'otp_verify_lockout:' . $identifier;
+            $resendLockKey = 'otp_resend_lockout:' . $identifier;
 
-        if (RateLimiter::tooManyAttempts($verifyLockKey, 3)) {
-            $seconds = RateLimiter::availableIn($verifyLockKey);
-            $minutes = ceil($seconds / 60);
-            return response()->json([
-                'message' => "Terlalu banyak percobaan OTP yang salah (3 kali). Akses dibatasi selama 30 menit demi keamanan. Silakan tunggu {$minutes} menit ({$seconds} detik) sebelum mencoba kembali.",
-                'retry_after' => $seconds,
-                'locked' => true,
-            ], 429)->header('Retry-After', $seconds);
-        }
+            if (RateLimiter::tooManyAttempts($verifyLockKey, 3)) {
+                $seconds = RateLimiter::availableIn($verifyLockKey);
+                $minutes = ceil($seconds / 60);
+                return response()->json([
+                    'message' => "Terlalu banyak percobaan OTP yang salah (3 kali) untuk akun ini. Akses dibatasi selama 30 menit demi keamanan. Silakan tunggu {$minutes} menit ({$seconds} detik) sebelum mencoba kembali.",
+                    'retry_after' => $seconds,
+                    'locked' => true,
+                ], 429)->header('Retry-After', $seconds);
+            }
 
-        if (RateLimiter::tooManyAttempts($resendLockKey, 3)) {
-            $seconds = RateLimiter::availableIn($resendLockKey);
-            $minutes = ceil($seconds / 60);
-            return response()->json([
-                'message' => "Batas pengiriman kode OTP telah tercapai (maksimal 3 kali). Akses dibatasi selama 30 menit. Silakan tunggu {$minutes} menit ({$seconds} detik) sebelum meminta kode kembali.",
-                'retry_after' => $seconds,
-                'locked' => true,
-            ], 429)->header('Retry-After', $seconds);
+            if (RateLimiter::tooManyAttempts($resendLockKey, 3)) {
+                $seconds = RateLimiter::availableIn($resendLockKey);
+                $minutes = ceil($seconds / 60);
+                return response()->json([
+                    'message' => "Batas pengiriman kode OTP telah tercapai (maksimal 3 kali) untuk akun ini. Akses dibatasi selama 30 menit. Silakan tunggu {$minutes} menit ({$seconds} detik) sebelum meminta kode kembali.",
+                    'retry_after' => $seconds,
+                    'locked' => true,
+                ], 429)->header('Retry-After', $seconds);
+            }
         }
 
         $pengguna = null;
@@ -622,11 +625,11 @@ class AuthController extends Controller
         }
 
         $userNip = $verification?->user?->nip ?? ($nip ? trim($nip) : null);
-        $identifier = $userNip ?: $request->ip();
-        $verifyLockKey = 'otp_verify_lockout:' . strtolower($identifier);
+        $identifier = $userNip ? strtolower($userNip) : null;
+        $verifyLockKey = $identifier ? ('otp_verify_lockout:' . $identifier) : null;
 
         // 1. Cek apakah user saat ini sedang terkena lockout 30 menit
-        if (RateLimiter::tooManyAttempts($verifyLockKey, 3)) {
+        if ($verifyLockKey && RateLimiter::tooManyAttempts($verifyLockKey, 3)) {
             $seconds = RateLimiter::availableIn($verifyLockKey);
             $minutes = ceil($seconds / 60);
             return response()->json([
@@ -652,10 +655,12 @@ class AuthController extends Controller
 
         if ($verification->attempts >= 3) {
             $verification->update(['status' => 'invalid']);
-            while (RateLimiter::attempts($verifyLockKey) < 3) {
-                RateLimiter::hit($verifyLockKey, 1800);
+            if ($verifyLockKey) {
+                while (RateLimiter::attempts($verifyLockKey) < 3) {
+                    RateLimiter::hit($verifyLockKey, 1800);
+                }
             }
-            $seconds = RateLimiter::availableIn($verifyLockKey);
+            $seconds = $verifyLockKey ? RateLimiter::availableIn($verifyLockKey) : 1800;
             $minutes = ceil($seconds / 60);
             return response()->json([
                 'message' => "Anda telah mencapai batas 3 kali salah memasukkan kode OTP. Akses dibatasi selama 30 menit demi keamanan. Silakan tunggu {$minutes} menit ({$seconds} detik).",
@@ -668,16 +673,20 @@ class AuthController extends Controller
         $verification->increment('attempts');
 
         if (!Hash::check($request->otp, $verification->otp)) {
-            RateLimiter::hit($verifyLockKey, 1800);
+            if ($verifyLockKey) {
+                RateLimiter::hit($verifyLockKey, 1800);
+            }
             $currentAttempts = $verification->fresh()->attempts;
             $sisa = max(0, 3 - $currentAttempts);
 
-            if ($sisa === 0 || RateLimiter::tooManyAttempts($verifyLockKey, 3)) {
+            if ($sisa === 0 || ($verifyLockKey && RateLimiter::tooManyAttempts($verifyLockKey, 3))) {
                 $verification->update(['status' => 'invalid']);
-                while (RateLimiter::attempts($verifyLockKey) < 3) {
-                    RateLimiter::hit($verifyLockKey, 1800);
+                if ($verifyLockKey) {
+                    while (RateLimiter::attempts($verifyLockKey) < 3) {
+                        RateLimiter::hit($verifyLockKey, 1800);
+                    }
                 }
-                $seconds = RateLimiter::availableIn($verifyLockKey);
+                $seconds = $verifyLockKey ? RateLimiter::availableIn($verifyLockKey) : 1800;
                 $minutes = ceil($seconds / 60);
                 return response()->json([
                     'message' => "Kode OTP salah. Anda telah 3 kali salah memasukkan kode OTP. Akses dibatasi selama 30 menit demi keamanan. Silakan coba kembali setelah 30 menit.",
@@ -694,7 +703,9 @@ class AuthController extends Controller
         }
 
         $verification->update(['status' => 'valid']);
-        RateLimiter::clear($verifyLockKey);
+        if ($verifyLockKey) {
+            RateLimiter::clear($verifyLockKey);
+        }
 
         return response()->json([
             'message' => 'Kode OTP berhasil diverifikasi.',
@@ -728,12 +739,12 @@ class AuthController extends Controller
         }
 
         $userNip = $verification?->user?->nip ?? ($nip ? trim($nip) : null);
-        $identifier = $userNip ?: $request->ip();
-        $verifyLockKey = 'otp_verify_lockout:' . strtolower($identifier);
-        $resendLockKey = 'otp_resend_lockout:' . strtolower($identifier);
+        $identifier = $userNip ? strtolower($userNip) : null;
+        $verifyLockKey = $identifier ? ('otp_verify_lockout:' . $identifier) : null;
+        $resendLockKey = $identifier ? ('otp_resend_lockout:' . $identifier) : null;
 
         // Cek lockout akibat salah OTP 3x
-        if (RateLimiter::tooManyAttempts($verifyLockKey, 3)) {
+        if ($verifyLockKey && RateLimiter::tooManyAttempts($verifyLockKey, 3)) {
             $seconds = RateLimiter::availableIn($verifyLockKey);
             $minutes = ceil($seconds / 60);
             return response()->json([
@@ -744,7 +755,7 @@ class AuthController extends Controller
         }
 
         // Cek lockout akibat pengiriman ulang 3x
-        if (RateLimiter::tooManyAttempts($resendLockKey, 3)) {
+        if ($resendLockKey && RateLimiter::tooManyAttempts($resendLockKey, 3)) {
             $seconds = RateLimiter::availableIn($resendLockKey);
             $minutes = ceil($seconds / 60);
             return response()->json([
@@ -772,7 +783,9 @@ class AuthController extends Controller
                         'expires_at' => now()->addMinutes(5),
                     ]);
 
-                    RateLimiter::hit($resendLockKey, 1800);
+                    if ($resendLockKey) {
+                        RateLimiter::hit($resendLockKey, 1800);
+                    }
 
                     try {
                         Mail::to($pengguna->email)->queue(new ForgotPasswordOtpMail($otp));
@@ -799,10 +812,14 @@ class AuthController extends Controller
 
         // 5. Cek batas maksimal pengiriman ulang (maksimal 3 kali)
         if ($verification->resent >= 3) {
-            while (RateLimiter::attempts($resendLockKey) < 3) {
-                RateLimiter::hit($resendLockKey, 1800);
+            if ($resendLockKey) {
+                while (RateLimiter::attempts($resendLockKey) < 3) {
+                    RateLimiter::hit($resendLockKey, 1800);
+                }
+                $seconds = RateLimiter::availableIn($resendLockKey);
+            } else {
+                $seconds = 1800;
             }
-            $seconds = RateLimiter::availableIn($resendLockKey);
             $minutes = ceil($seconds / 60);
             return response()->json([
                 'message'    => "Batas pengiriman ulang kode OTP telah tercapai (maksimal 3 kali). Akses dibatasi selama 30 menit demi keamanan. Silakan tunggu {$minutes} menit ({$seconds} detik).",
@@ -822,10 +839,12 @@ class AuthController extends Controller
         $otp = (string) random_int(100000, 999999);
         $newResent = $verification->resent + 1;
 
-        RateLimiter::hit($resendLockKey, 1800);
-        if ($newResent >= 3) {
-            while (RateLimiter::attempts($resendLockKey) < 3) {
-                RateLimiter::hit($resendLockKey, 1800);
+        if ($resendLockKey) {
+            RateLimiter::hit($resendLockKey, 1800);
+            if ($newResent >= 3) {
+                while (RateLimiter::attempts($resendLockKey) < 3) {
+                    RateLimiter::hit($resendLockKey, 1800);
+                }
             }
         }
 
@@ -837,7 +856,9 @@ class AuthController extends Controller
             'status'     => 'active', // Pastikan aktif kembali
         ]);
 
-        RateLimiter::clear($verifyLockKey);
+        if ($verifyLockKey) {
+            RateLimiter::clear($verifyLockKey);
+        }
 
         try {
             Mail::to($user->email)->queue(new ForgotPasswordOtpMail($otp));
