@@ -105,6 +105,7 @@ class CourseDetailController extends Controller
                     'judul' => $mat->judul_materi,
                     'deskripsi' => $mat->deskripsi,
                     'tipe' => $mat->tipe_materi,
+                    'urutan' => $mat->urutan,
                     'tautan' => ($isApproved && !$isContentLocked) ? $mat->tautan_atau_berkas : null,
                     'durasi' => $mat->durasi_menit,
                     'is_read' => $isRead,
@@ -476,5 +477,50 @@ class CourseDetailController extends Controller
         ]);
 
         return response()->json(['message' => 'Ulasan berhasil dikirim']);
+    }
+
+    public function downloadMateri(Request $request, $id, $materi_id)
+    {
+        $user = $request->user();
+
+        $pendaftaran = PendaftaranPembelajaran::where('pengguna_id', $user->pengguna_id)
+            ->where('pembelajaran_id', $id)
+            ->first();
+
+        if (!$pendaftaran || !$pendaftaran->isDisetujui()) {
+            return response()->json(['message' => 'Akses materi belum disetujui oleh Admin Komunitas.'], 403);
+        }
+
+        $materi = Materi::with('modul')->find($materi_id);
+        if (!$materi || !$materi->modul || (string) $materi->modul->pembelajaran_id !== (string) $id) {
+            return response()->json(['message' => 'Materi tidak ditemukan dalam pelatihan ini.'], 404);
+        }
+
+        $tautan = trim((string) ($materi->tautan_atau_berkas ?? ''));
+        if ($tautan === '') {
+            return response()->json(['message' => 'Berkas materi belum tersedia.'], 404);
+        }
+
+        $relativePath = null;
+        if (str_starts_with($tautan, '/storage/')) {
+            $relativePath = ltrim(substr($tautan, strlen('/storage/')), '/');
+        } elseif (str_starts_with($tautan, 'storage/')) {
+            $relativePath = ltrim(substr($tautan, strlen('storage/')), '/');
+        } elseif (!preg_match('/^https?:\/\//i', $tautan)) {
+            $relativePath = ltrim($tautan, '/');
+        }
+
+        if (!$relativePath || !\Illuminate\Support\Facades\Storage::disk('public')->exists($relativePath)) {
+            return response()->json([
+                'message' => 'Berkas tidak disimpan di server lokal.',
+                'external_url' => $tautan
+            ], 404);
+        }
+
+        $extension = pathinfo($relativePath, PATHINFO_EXTENSION) ?: 'pdf';
+        $safeTitle = \Illuminate\Support\Str::slug($materi->judul_materi ?: 'materi-pembelajaran', '-');
+        $downloadFileName = ($safeTitle ?: 'materi-pembelajaran') . '.' . $extension;
+
+        return \Illuminate\Support\Facades\Storage::disk('public')->download($relativePath, $downloadFileName);
     }
 }
