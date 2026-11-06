@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -12,7 +13,7 @@ use Illuminate\Validation\Rules\Password;
 
 class Pengguna extends Authenticatable
 {
-    use HasApiTokens, SoftDeletes, HasUuids;
+    use HasApiTokens, Notifiable, SoftDeletes, HasUuids;
 
     protected $table = 'pengguna';
     protected $primaryKey = 'pengguna_id';
@@ -133,6 +134,17 @@ class Pengguna extends Authenticatable
     public function verifications()
     {
         return $this->hasMany(\App\Models\Verification::class, 'user_id', 'pengguna_id');
+    }
+
+    public function fcmTokens()
+    {
+        return $this->hasMany(\App\Models\FcmToken::class, 'user_id', 'pengguna_id');
+    }
+
+    public function appNotifications()
+    {
+        return $this->hasMany(\App\Models\UserNotification::class, 'notifiable_id', 'pengguna_id')
+            ->orderBy('created_at', 'desc');
     }
 
     /** Apakah pengguna ini punya peran root (Admin System). */

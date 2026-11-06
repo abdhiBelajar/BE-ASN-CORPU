@@ -104,6 +104,83 @@ class ValidasiPembelajaranController extends Controller
                 'new_data'     => ['status' => $pembelajaran->status, 'catatan' => $request->catatan],
             ]);
 
+            // Integrasi In-App & Push Notification (FCM)
+            $judulKursus = $pembelajaran->judul_pembelajaran ?? 'Pelatihan';
+            $adminKomunitasIds = collect([$pembelajaran->dirancang_oleh_pengguna_id])
+                ->merge(
+                    \App\Models\AdminKomunitas::where('komunitas_id', $pembelajaran->komunitas_id)
+                        ->pluck('pengguna_id')
+                )
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+
+            if ($request->status_validasi === 'disetujui') {
+                \App\Services\NotificationDispatcherService::sendToUsers(
+                    $adminKomunitasIds,
+                    'module_approved',
+                    'Pengajuan Modul Disetujui',
+                    "Pengajuan kursus \"{$judulKursus}\" telah disetujui dan dipublikasikan oleh Admin BKPSDM.",
+                    [
+                        'pembelajaran_id' => $pembelajaran->pembelajaran_id,
+                        'module_id' => (string) $pembelajaran->pembelajaran_id,
+                        'url' => '/admin-komunitas/detail-kursus',
+                        'route' => 'detail-kursus',
+                    ],
+                    'approve_' . $pembelajaran->pembelajaran_id
+                );
+
+                // Notifikasi kepada peserta sasaran (anggota komunitas & peserta terdaftar)
+                $pesertaIds = collect(
+                    \Illuminate\Support\Facades\DB::table('komunitas_pengguna')
+                        ->where('komunitas_id', $pembelajaran->komunitas_id)
+                        ->pluck('pengguna_id')
+                )
+                    ->merge(
+                        \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $pembelajaran->pembelajaran_id)
+                            ->pluck('pengguna_id')
+                    )
+                    ->diff($adminKomunitasIds)
+                    ->filter()
+                    ->unique()
+                    ->values()
+                    ->all();
+
+                \App\Services\NotificationDispatcherService::sendToUsers(
+                    $pesertaIds,
+                    'course_published',
+                    'Modul Pembelajaran Baru Tersedia',
+                    "Kursus \"{$judulKursus}\" kini telah tersedia dan siap dipelajari.",
+                    [
+                        'pembelajaran_id' => $pembelajaran->pembelajaran_id,
+                        'module_id' => (string) $pembelajaran->pembelajaran_id,
+                        'url' => '/course-detail',
+                        'route' => 'course-detail',
+                    ],
+                    'publish_' . $pembelajaran->pembelajaran_id
+                );
+            } else {
+                $alasan = trim((string) ($request->catatan ?? ''));
+                $pesanTolak = "Pengajuan kursus \"{$judulKursus}\" ditolak oleh Admin BKPSDM."
+                    . ($alasan !== '' ? " Alasan: {$alasan}" : '');
+
+                \App\Services\NotificationDispatcherService::sendToUsers(
+                    $adminKomunitasIds,
+                    'module_rejected',
+                    'Pengajuan Modul Ditolak',
+                    $pesanTolak,
+                    [
+                        'pembelajaran_id' => $pembelajaran->pembelajaran_id,
+                        'module_id' => (string) $pembelajaran->pembelajaran_id,
+                        'reason' => $alasan,
+                        'url' => '/admin-komunitas/detail-kursus',
+                        'route' => 'detail-kursus',
+                    ],
+                    'reject_' . $pembelajaran->pembelajaran_id
+                );
+            }
+
             return response()->json([
                 'message' => 'Validasi berhasil disimpan',
                 'data' => [

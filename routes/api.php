@@ -51,6 +51,17 @@ Route::middleware(['auth:sanctum', 'account_active'])->group(function () {
     Route::post('/change-password/verify', [AuthController::class, 'changePasswordVerify'])->middleware('throttle:6,1');
     Route::post('/switch-role', [AuthController::class, 'switchRole']);
     Route::post('/logout', [AuthController::class, 'logout']);
+
+    // FCM Token Management
+    Route::post('/fcm-tokens', [\App\Http\Controllers\Api\FcmTokenController::class, 'store'])->middleware('throttle:30,1');
+    Route::delete('/fcm-tokens/current', [\App\Http\Controllers\Api\FcmTokenController::class, 'destroyCurrent']);
+    Route::delete('/fcm-tokens', [\App\Http\Controllers\Api\FcmTokenController::class, 'destroy']);
+
+    // In-App & Push Notifications
+    Route::get('/notifications', [\App\Http\Controllers\Api\NotificationController::class, 'index']);
+    Route::get('/notifications/unread-count', [\App\Http\Controllers\Api\NotificationController::class, 'unreadCount']);
+    Route::patch('/notifications/read-all', [\App\Http\Controllers\Api\NotificationController::class, 'markAllAsRead']);
+    Route::patch('/notifications/{id}/read', [\App\Http\Controllers\Api\NotificationController::class, 'markAsRead']);
 });
 
 // Admin BKPSDM Routes

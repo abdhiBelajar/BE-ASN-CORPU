@@ -439,6 +439,12 @@ class LaporanController extends Controller
         $zipFileName = 'Sertifikat_KPK_' . $courseSlug . '_' . date('Ymd_His') . '.zip';
         $zipPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . $zipFileName;
 
+        if (!class_exists(\ZipArchive::class)) {
+            return response()->json([
+                'message' => 'Ekstensi PHP Zip (ZipArchive) belum aktif di server. Silakan aktifkan ekstensi zip pada php.ini dan restart server.',
+            ], 500);
+        }
+
         $zip = new \ZipArchive();
         if ($zip->open($zipPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
             return response()->json(['message' => 'Gagal menginisialisasi berkas ZIP pada server.'], 500);

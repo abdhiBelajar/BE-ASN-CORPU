@@ -270,6 +270,22 @@ class PostTestController extends Controller
                     } catch (\Throwable $e) {
                         \Illuminate\Support\Facades\Log::warning('SIMPEG sync warning: ' . $e->getMessage());
                     }
+
+                    // Kirim In-App & Push Notification bahwa sertifikat telah diterbitkan
+                    $judulKursus = $pembelajaran ? $pembelajaran->judul_pembelajaran : 'Pelatihan';
+                    \App\Services\NotificationDispatcherService::sendToUser(
+                        (string) $user->pengguna_id,
+                        'certificate_issued',
+                        'Sertifikat Telah Tersedia',
+                        "Selamat! Sertifikat kelulusan untuk kursus \"{$judulKursus}\" telah diterbitkan.",
+                        [
+                            'pembelajaran_id' => $pembelajaran?->pembelajaran_id,
+                            'sertifikat_id' => $sertifikatModel->sertifikat_id,
+                            'url' => '/certificates',
+                            'route' => 'certificates',
+                        ],
+                        'cert_' . $sertifikatModel->sertifikat_id
+                    );
                 }
             } else {
                 // Status tidak_lulus hanya diset jika memang ada pembatasan percobaan (maks_percobaan > 0)

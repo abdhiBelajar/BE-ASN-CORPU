@@ -366,6 +366,10 @@ class CertificateService
                 $originalArchiveName = $inputFiles->getClientOriginalName();
 
                 if ($ext === 'zip') {
+                    if (!class_exists(\ZipArchive::class)) {
+                        throw new \RuntimeException('Ekstensi PHP Zip (ZipArchive) belum aktif di server. Silakan aktifkan ekstensi zip pada php.ini dan restart server.');
+                    }
+
                     $tempExtractDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'tte_import_' . uniqid();
                     if (!mkdir($tempExtractDir, 0755, true) && !is_dir($tempExtractDir)) {
                         throw new \RuntimeException('Gagal membuat direktori temporer ekstraksi ZIP.');

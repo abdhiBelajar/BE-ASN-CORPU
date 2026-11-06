@@ -441,6 +441,29 @@ class PembelajaranController extends Controller
                 ]
             );
 
+            // Kirim notifikasi ke Admin BKPSDM bahwa ada pengajuan modul/kursus baru
+            $adminBkpsdmIds = \App\Models\Pengguna::where('peran', 'admin_bkpsdm')
+                ->orWhereHas('daftarPeran', function ($q) {
+                    $q->where('peran', 'admin_bkpsdm');
+                })
+                ->pluck('pengguna_id')
+                ->all();
+
+            $judulKursus = $pembelajaran->judul_pembelajaran ?? 'Pelatihan';
+            \App\Services\NotificationDispatcherService::sendToUsers(
+                $adminBkpsdmIds,
+                'module_submitted',
+                'Pengajuan Modul Baru',
+                "Admin Komunitas mengajukan kursus \"{$judulKursus}\" untuk divalidasi.",
+                [
+                    'pembelajaran_id' => $pembelajaran->pembelajaran_id,
+                    'module_id' => (string) $pembelajaran->pembelajaran_id,
+                    'url' => '/admin/course-validation',
+                    'route' => 'course-validation',
+                ],
+                'submit_' . $pembelajaran->pembelajaran_id
+            );
+
             return response()->json([
                 'message' => 'Pembelajaran berhasil diajukan untuk approval',
                 'data' => $pembelajaran->fresh(['komunitas', 'pembelajaranJp', 'validasi', 'modul.materi'])
@@ -583,6 +606,21 @@ class PembelajaranController extends Controller
             'subject_id' => $pendaftaran->pendaftaran_id,
         ]);
 
+        if ($pendaftaran->pengguna_id) {
+            \App\Services\NotificationDispatcherService::sendToUser(
+                (string) $pendaftaran->pengguna_id,
+                'access_approved',
+                'Permintaan Akses Kursus Disetujui',
+                "Permintaan akses Anda pada kursus \"{$pembelajaran->judul_pembelajaran}\" telah disetujui oleh Admin Komunitas.",
+                [
+                    'pembelajaran_id' => $pembelajaran->pembelajaran_id,
+                    'url' => '/course-detail',
+                    'route' => 'course-detail',
+                ],
+                'access_approve_' . $pendaftaran->pendaftaran_id
+            );
+        }
+
         return response()->json([
             'message' => 'Permintaan akses berhasil disetujui. Peserta sekarang dapat mengakses pembelajaran.',
             'data' => $pendaftaran
@@ -623,6 +661,23 @@ class PembelajaranController extends Controller
             'subject_type' => 'pendaftaran_pembelajaran',
             'subject_id' => $pendaftaran->pendaftaran_id,
         ]);
+
+        if ($pendaftaran->pengguna_id) {
+            $alasanTolak = trim((string) $pendaftaran->catatan_persetujuan);
+            \App\Services\NotificationDispatcherService::sendToUser(
+                (string) $pendaftaran->pengguna_id,
+                'access_rejected',
+                'Permintaan Akses Kursus Ditolak',
+                "Permintaan akses Anda pada kursus \"{$pembelajaran->judul_pembelajaran}\" ditolak." . ($alasanTolak !== '' ? " Alasan: {$alasanTolak}" : ''),
+                [
+                    'pembelajaran_id' => $pembelajaran->pembelajaran_id,
+                    'reason' => $alasanTolak,
+                    'url' => '/course-detail',
+                    'route' => 'course-detail',
+                ],
+                'access_reject_' . $pendaftaran->pendaftaran_id
+            );
+        }
 
         return response()->json([
             'message' => 'Permintaan akses peserta telah ditolak.',
