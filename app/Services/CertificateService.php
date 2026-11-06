@@ -3,8 +3,14 @@
 namespace App\Services;
 
 use App\Models\Sertifikat;
+use App\Models\PendaftaranPembelajaran;
+use App\Models\Pengguna;
+use App\Models\Pembelajaran;
+use App\Models\SertifikatImportLog;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use SimpleSoftwareIO\QrCode\Facades\QrCode;
 
@@ -18,6 +24,13 @@ class CertificateService
         5 => 'V', 6 => 'VI', 7 => 'VII', 8 => 'VIII',
         9 => 'IX', 10 => 'X', 11 => 'XI', 12 => 'XII'
     ];
+
+    /**
+     * Static in-memory cache untuk aset gambar base64
+     */
+    protected static ?string $cachedBg = null;
+    protected static ?string $cachedTtd = null;
+    protected static ?string $cachedKpkLogo = null;
 
     /**
      * Generate nomor sertifikat resmi dinas yang dijamin unik:
@@ -97,15 +110,21 @@ class CertificateService
      */
     public function getKpkLogoBase64(): string
     {
+        if (self::$cachedKpkLogo !== null) {
+            return self::$cachedKpkLogo;
+        }
+
         $path = public_path('images/kpk_logo.png');
         if (!file_exists($path)) {
             $path = base_path('../KPK Logo.png');
         }
 
         if (file_exists($path)) {
-            return 'data:image/png;base64,' . base64_encode(file_get_contents($path));
+            self::$cachedKpkLogo = 'data:image/png;base64,' . base64_encode(file_get_contents($path));
+            return self::$cachedKpkLogo;
         }
 
+        self::$cachedKpkLogo = '';
         return '';
     }
 
@@ -114,15 +133,21 @@ class CertificateService
      */
     public function getBackgroundBase64(): string
     {
+        if (self::$cachedBg !== null) {
+            return self::$cachedBg;
+        }
+
         $path = public_path('template_sertifikat_pristine_bg.png');
         if (!file_exists($path)) {
             $path = public_path('template_sertifikat_clean.png');
         }
 
         if (file_exists($path)) {
-            return 'data:image/png;base64,' . base64_encode(file_get_contents($path));
+            self::$cachedBg = 'data:image/png;base64,' . base64_encode(file_get_contents($path));
+            return self::$cachedBg;
         }
 
+        self::$cachedBg = '';
         return '';
     }
 
@@ -131,12 +156,47 @@ class CertificateService
      */
     public function getTtdBase64(): string
     {
-        $path = public_path('ttd_pejabat.png');
-        if (file_exists($path)) {
-            return 'data:image/png;base64,' . base64_encode(file_get_contents($path));
+        if (self::$cachedTtd !== null) {
+            return self::$cachedTtd;
         }
 
+        $path = public_path('ttd_pejabat.png');
+        if (file_exists($path)) {
+            self::$cachedTtd = 'data:image/png;base64,' . base64_encode(file_get_contents($path));
+            return self::$cachedTtd;
+        }
+
+        self::$cachedTtd = '';
         return '';
+    }
+
+    /**
+     * Menentukan nama berkas sertifikat yang diunduh.
+     * Khusus untuk kategori kursus KPK, berkas dinamai dengan NIP peserta: {NIP}.pdf (atau {NIP}_signed.pdf).
+     * Untuk kursus reguler, nama berkas menggunakan: Sertifikat_{Nama_Peserta}.pdf.
+     */
+    public function getCertificateFilename(Sertifikat $sertifikat, bool $useSignedSuffix = false): string
+    {
+        $pembelajaran = $sertifikat->pendaftaran?->pembelajaran;
+        $isKpk = $pembelajaran ? $pembelajaran->isKpkCourse() : false;
+
+        if ($isKpk) {
+            $nip = trim((string)($sertifikat->nip_snapshot ?: ($sertifikat->pendaftaran?->pengguna?->nip ?? '')));
+            $digitsOnly = preg_replace('/[^0-9]/', '', $nip);
+            $cleanNip = strlen($digitsOnly) >= 8 ? $digitsOnly : preg_replace('/[^0-9A-Za-z_-]/', '', $nip);
+
+            if (!empty($cleanNip) && $cleanNip !== '-') {
+                $suffix = $useSignedSuffix ? '_signed' : '';
+                return "{$cleanNip}{$suffix}.pdf";
+            }
+
+            $userId = $sertifikat->pendaftaran?->pengguna_id ?? $sertifikat->sertifikat_id;
+            return "PESERTA_ID_{$userId}.pdf";
+        }
+
+        $cleanName = str_replace(' ', '_', $sertifikat->nama_lengkap_snapshot ?? 'Peserta');
+        $cleanName = preg_replace('/[^A-Za-z0-9_-]/', '', $cleanName);
+        return 'Sertifikat_' . ($cleanName ?: 'Peserta') . '.pdf';
     }
 
     /**
@@ -198,5 +258,422 @@ class CertificateService
                 'dpi' => 150,
                 'defaultFont' => 'Helvetica'
             ]);
+    }
+
+    /**
+     * Merender PDF sertifikat draft dan menyimpannya ke private storage
+     * Path: storage/app/private/certificates/pembelajaran_{id}/drafts/{nip}_signed.pdf
+     */
+    public function generateAndStoreDraftPdf(Sertifikat $sertifikat): string
+    {
+        $sertifikat->loadMissing([
+            'pendaftaran.pembelajaran.pembelajaranJp',
+            'pendaftaran.pembelajaran.kategoriKursus',
+            'pendaftaran.pengguna'
+        ]);
+
+        $pdf = $this->renderPdf($sertifikat);
+        $pembelajaranId = $sertifikat->pendaftaran?->pembelajaran_id ?? 0;
+
+        // Nama berkas standar draft: [NIP]_signed.pdf atau [NIP].pdf
+        $filename = $this->getCertificateFilename($sertifikat, true);
+        $relativePath = "certificates/pembelajaran_{$pembelajaranId}/drafts/{$filename}";
+
+        Storage::disk('local')->put($relativePath, $pdf->output());
+
+        $sertifikat->draft_file_path = $relativePath;
+        if ($sertifikat->status_tte !== Sertifikat::STATUS_SIGNED) {
+            $sertifikat->status_tte = Sertifikat::STATUS_DRAFT_READY;
+            $sertifikat->tautan_berkas = $relativePath;
+        }
+        $sertifikat->save();
+
+        return $relativePath;
+    }
+
+    /**
+     * Mendapatkan path absolut berkas fisik sertifikat di private disk.
+     * Mengutamakan berkas ber-TTE resmi (signed), fallback ke berkas draft.
+     */
+    public function getCertificateStoragePath(Sertifikat $sertifikat, bool $preferSigned = true): ?string
+    {
+        if ($preferSigned && !empty($sertifikat->signed_file_path) && Storage::disk('local')->exists($sertifikat->signed_file_path)) {
+            return Storage::disk('local')->path($sertifikat->signed_file_path);
+        }
+
+        if (!empty($sertifikat->draft_file_path) && Storage::disk('local')->exists($sertifikat->draft_file_path)) {
+            return Storage::disk('local')->path($sertifikat->draft_file_path);
+        }
+
+        return null;
+    }
+
+    /**
+     * Menghapus file draft dari disk setelah file ber-TTE (signed) berhasil diimpor
+     */
+    public function cleanupDraft(Sertifikat $sertifikat): void
+    {
+        if (!empty($sertifikat->draft_file_path) && Storage::disk('local')->exists($sertifikat->draft_file_path)) {
+            Storage::disk('local')->delete($sertifikat->draft_file_path);
+        }
+
+        $sertifikat->update(['draft_file_path' => null]);
+    }
+
+    /**
+     * Memproses impor massal berkas PDF ber-TTE (dari B-Sign / arsip ZIP / multi-select PDF)
+     *
+     * @param int $pembelajaranId
+     * @param UploadedFile|UploadedFile[]|array $inputFiles
+     * @param string|null $adminId (UUID pengguna)
+     * @return array Summary report data
+     */
+    public function importSignedZipOrFiles(int $pembelajaranId, $inputFiles, ?string $adminId = null): array
+    {
+        @ini_set('max_execution_time', 300);
+        @ini_set('memory_limit', '512M');
+
+        $startTime = now();
+        $pembelajaran = Pembelajaran::findOrFail($pembelajaranId);
+
+        // Pre-load seluruh pendaftaran & sertifikat pada pelatihan target ke dalam memory HashMap
+        $pendaftarans = PendaftaranPembelajaran::with(['pengguna', 'sertifikat'])
+            ->where('pembelajaran_id', $pembelajaranId)
+            ->get();
+
+        $nipMap = [];
+        foreach ($pendaftarans as $p) {
+            $nip = trim((string)($p->pengguna?->nip ?? $p->sertifikat?->nip_snapshot ?? ''));
+            if (!empty($nip) && $nip !== '-') {
+                $digitsOnly = preg_replace('/[^0-9]/', '', $nip);
+                if (!empty($digitsOnly)) {
+                    $nipMap[$digitsOnly] = $p;
+                }
+                $cleanNip = preg_replace('/[^0-9A-Za-z_-]/', '', $nip);
+                if (!empty($cleanNip)) {
+                    $nipMap[$cleanNip] = $p;
+                }
+            }
+        }
+
+        $tempExtractDir = null;
+        $fileList = [];
+        $originalArchiveName = 'multi_upload_pdf';
+
+        try {
+            if ($inputFiles instanceof UploadedFile) {
+                $ext = strtolower($inputFiles->getClientOriginalExtension());
+                $originalArchiveName = $inputFiles->getClientOriginalName();
+
+                if ($ext === 'zip') {
+                    $tempExtractDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'tte_import_' . uniqid();
+                    if (!mkdir($tempExtractDir, 0755, true) && !is_dir($tempExtractDir)) {
+                        throw new \RuntimeException('Gagal membuat direktori temporer ekstraksi ZIP.');
+                    }
+
+                    $zip = new \ZipArchive();
+                    if ($zip->open($inputFiles->getRealPath()) !== true) {
+                        throw new \RuntimeException('Berkas ZIP rusak atau tidak dapat dibuka.');
+                    }
+
+                    for ($i = 0; $i < $zip->numFiles; $i++) {
+                        $stat = $zip->statIndex($i);
+                        $entryName = $stat['name'];
+
+                        // Filter OS Artifacts & folder
+                        if (str_ends_with($entryName, '/') ||
+                            str_contains($entryName, '__MACOSX') ||
+                            str_contains($entryName, '.DS_Store') ||
+                            str_contains($entryName, 'Thumbs.db') ||
+                            str_starts_with(basename($entryName), '._') ||
+                            str_starts_with(basename($entryName), '.')) {
+                            continue;
+                        }
+
+                        // Cegah Zip Slip
+                        $baseName = basename($entryName);
+                        if (empty($baseName)) {
+                            continue;
+                        }
+
+                        $targetPath = $tempExtractDir . DIRECTORY_SEPARATOR . $baseName;
+                        $entryContent = $zip->getFromIndex($i);
+                        if ($entryContent === false) {
+                            continue;
+                        }
+                        file_put_contents($targetPath, $entryContent);
+
+                        $fileList[] = [
+                            'filename' => $baseName,
+                            'path' => $targetPath
+                        ];
+                    }
+                    $zip->close();
+                } elseif ($ext === 'pdf') {
+                    $fileList[] = [
+                        'filename' => $inputFiles->getClientOriginalName(),
+                        'path' => $inputFiles->getRealPath()
+                    ];
+                }
+            } elseif (is_array($inputFiles)) {
+                $originalArchiveName = count($inputFiles) . '_berkas_pdf';
+                foreach ($inputFiles as $file) {
+                    if ($file instanceof UploadedFile) {
+                        $fileList[] = [
+                            'filename' => $file->getClientOriginalName(),
+                            'path' => $file->getRealPath()
+                        ];
+                    }
+                }
+            }
+
+            $totalProcessed = count($fileList);
+            $berhasilBaru = 0;
+            $berhasilDiperbarui = 0;
+            $successes = [];
+            $failures = [];
+            $processedNips = [];
+
+            // Pre-calculate durasi JP kursus untuk snapshot
+            $jpDet = $pembelajaran->pembelajaranJp ? $pembelajaran->pembelajaranJp->first() : null;
+            $jpVal = $jpDet && $jpDet->jp_final ? (float)$jpDet->jp_final : 0;
+
+            foreach ($fileList as $item) {
+                $filename = $item['filename'];
+                $filePath = $item['path'];
+
+                // Regex Parsing NIP: [NIP]_signed.pdf atau [NIP].pdf
+                if (!preg_match('/^(?<nip>\d{8,20})(?:_signed(?:_signed)?)?\.pdf$/i', $filename, $matches)) {
+                    $failures[] = [
+                        'filename' => $filename,
+                        'extracted_nip' => null,
+                        'error_code' => 'INVALID_FILENAME_FORMAT',
+                        'reason' => 'Format nama berkas tidak sesuai standar [NIP]_signed.pdf atau [NIP].pdf.'
+                    ];
+                    continue;
+                }
+
+                $nip = $matches['nip'];
+
+                // Cek duplikasi file dalam 1 sesi upload
+                if (isset($processedNips[$nip])) {
+                    $failures[] = [
+                        'filename' => $filename,
+                        'extracted_nip' => $nip,
+                        'error_code' => 'DUPLICATE_NIP_IN_ARCHIVE',
+                        'reason' => "Terdapat duplikasi berkas untuk NIP {$nip} di dalam pengunggahan."
+                    ];
+                    continue;
+                }
+
+                // Validasi Integritas File PDF
+                $fileSize = file_exists($filePath) ? filesize($filePath) : 0;
+                if ($fileSize <= 1024) {
+                    $failures[] = [
+                        'filename' => $filename,
+                        'extracted_nip' => $nip,
+                        'error_code' => 'CORRUPTED_OR_INVALID_PDF',
+                        'reason' => 'Berkas PDF kosong atau berukuran terlalu kecil (< 1 KB).'
+                    ];
+                    continue;
+                }
+
+                $handle = @fopen($filePath, 'rb');
+                if (!$handle) {
+                    $failures[] = [
+                        'filename' => $filename,
+                        'extracted_nip' => $nip,
+                        'error_code' => 'UNREADABLE_FILE',
+                        'reason' => 'Berkas tidak dapat dibaca dari sistem penyimpanan.'
+                    ];
+                    continue;
+                }
+
+                $header = fread($handle, 1024);
+                $seekOffset = min(4096, $fileSize);
+                fseek($handle, -$seekOffset, SEEK_END);
+                $tail = fread($handle, $seekOffset);
+                fclose($handle);
+
+                $hasPdfHeader = str_contains($header, '%PDF-');
+                $hasEof = str_contains($tail, '%%EOF');
+                if (!$hasEof && $fileSize < 10 * 1024 * 1024) {
+                    $fullContent = @file_get_contents($filePath);
+                    $hasEof = $fullContent !== false && str_contains($fullContent, '%%EOF');
+                }
+
+                if (!$hasPdfHeader || !$hasEof) {
+                    $failures[] = [
+                        'filename' => $filename,
+                        'extracted_nip' => $nip,
+                        'error_code' => 'CORRUPTED_OR_INVALID_PDF',
+                        'reason' => 'Struktur berkas rusak atau bukan dokumen PDF yang valid.'
+                    ];
+                    continue;
+                }
+
+                // Database Matching NIP
+                if (!isset($nipMap[$nip])) {
+                    $userExists = Pengguna::where('nip', $nip)->exists();
+                    $failures[] = [
+                        'filename' => $filename,
+                        'extracted_nip' => $nip,
+                        'error_code' => $userExists ? 'NOT_ENROLLED_IN_COURSE' : 'NIP_NOT_FOUND',
+                        'reason' => $userExists
+                            ? "Pegawai dengan NIP {$nip} tidak terdaftar pada pelatihan ini."
+                            : "Pegawai dengan NIP {$nip} tidak ditemukan di database pengguna LMS."
+                    ];
+                    continue;
+                }
+
+                $pendaftaran = $nipMap[$nip];
+
+                // Cek status kelulusan peserta
+                if (!in_array($pendaftaran->status_pendaftaran, ['lulus', 'selesai'])) {
+                    $failures[] = [
+                        'filename' => $filename,
+                        'extracted_nip' => $nip,
+                        'error_code' => 'PARTICIPANT_NOT_PASSED',
+                        'reason' => "Peserta NIP {$nip} ({$pendaftaran->pengguna?->nama_lengkap}) belum dinyatakan lulus pada pelatihan ini."
+                    ];
+                    continue;
+                }
+
+                try {
+                    // Simpan File Signed ke Private Storage & Update Database
+                    $destFilename = "{$nip}_signed.pdf";
+                    $destRelativePath = "certificates/pembelajaran_{$pembelajaranId}/signed/{$destFilename}";
+                    $fileContents = file_get_contents($filePath);
+                    $fileHash = hash('sha256', $fileContents);
+
+                    Storage::disk('local')->put($destRelativePath, $fileContents);
+
+                    $sertifikat = $pendaftaran->sertifikat;
+                    $isNew = false;
+
+                    if (!$sertifikat) {
+                        $isNew = true;
+                        $user = $pendaftaran->pengguna;
+                        $sertifikat = Sertifikat::create([
+                            'pendaftaran_id' => $pendaftaran->pendaftaran_id,
+                            'nomor_sertifikat' => $this->generateNomorSertifikat(now()),
+                            'verification_code' => $this->generateVerificationCode(),
+                            'nama_lengkap_snapshot' => $user->nama_lengkap ?? 'Peserta',
+                            'nip_snapshot' => $user->nip ?? $nip,
+                            'unit_kerja_snapshot' => $user->unit_kerja ?? 'Pemerintah Kabupaten Buleleng',
+                            'jp_snapshot' => $jpVal,
+                            'tanggal_terbit' => $pendaftaran->diselesaikan_pada ?? now(),
+                            'tautan_berkas' => $destRelativePath,
+                            'status_tte' => Sertifikat::STATUS_SIGNED,
+                            'signed_file_path' => $destRelativePath,
+                            'signed_file_hash' => $fileHash,
+                            'ditandatangani_pada' => now(),
+                            'diimport_oleh' => $adminId,
+                            'tersedia_untuk_peserta_pada' => now(), // Early release bypass cooldown
+                        ]);
+                    } else {
+                        $isNew = ($sertifikat->status_tte !== Sertifikat::STATUS_SIGNED);
+                        
+                        // Auto-cleanup draft fisik lama jika ada
+                        if (!empty($sertifikat->draft_file_path)) {
+                            $this->cleanupDraft($sertifikat);
+                        }
+
+                        $updateData = [
+                            'status_tte' => Sertifikat::STATUS_SIGNED,
+                            'signed_file_path' => $destRelativePath,
+                            'signed_file_hash' => $fileHash,
+                            'ditandatangani_pada' => now(),
+                            'diimport_oleh' => $adminId,
+                            'tautan_berkas' => $destRelativePath,
+                            'tersedia_untuk_peserta_pada' => now(), // Early release bypass cooldown
+                        ];
+
+                        if (!$sertifikat->jp_snapshot || (float)$sertifikat->jp_snapshot <= 0) {
+                            $updateData['jp_snapshot'] = $jpVal;
+                        }
+
+                        $sertifikat->update($updateData);
+                    }
+
+                    $processedNips[$nip] = true;
+                    if ($isNew) {
+                        $berhasilBaru++;
+                    } else {
+                        $berhasilDiperbarui++;
+                    }
+
+                    $successes[] = [
+                        'filename' => $filename,
+                        'nip' => $nip,
+                        'nama_lengkap' => $pendaftaran->pengguna?->nama_lengkap ?? 'Peserta',
+                        'status' => $isNew ? 'baru' : 'diperbarui',
+                    ];
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::error("Gagal mengimpor berkas TTE untuk NIP {$nip}: " . $e->getMessage(), [
+                        'exception' => $e
+                    ]);
+                    $failures[] = [
+                        'filename' => $filename,
+                        'extracted_nip' => $nip,
+                        'error_code' => 'PROCESSING_ERROR',
+                        'reason' => 'Terjadi kesalahan sistem saat memproses berkas: ' . $e->getMessage()
+                    ];
+                }
+            }
+
+            $totalBerhasil = $berhasilBaru + $berhasilDiperbarui;
+            $totalGagal = count($failures);
+
+            $summary = [
+                'pembelajaran_id' => $pembelajaranId,
+                'judul_pembelajaran' => $pembelajaran->judul_pembelajaran,
+                'total_diproses' => $totalProcessed,
+                'berhasil_baru' => $berhasilBaru,
+                'berhasil_diperbarui' => $berhasilDiperbarui,
+                'total_berhasil' => $totalBerhasil,
+                'total_gagal' => $totalGagal,
+            ];
+
+            // Simpan Riwayat Audit ke Tabel sertifikat_import_logs
+            $log = SertifikatImportLog::create([
+                'pembelajaran_id' => $pembelajaranId,
+                'diunggah_oleh' => $adminId,
+                'nama_file_asli' => $originalArchiveName,
+                'status_proses' => $totalGagal === 0 ? 'completed' : ($totalBerhasil > 0 ? 'completed' : 'failed'),
+                'total_file_ditemukan' => $totalProcessed,
+                'total_berhasil' => $totalBerhasil,
+                'total_gagal' => $totalGagal,
+                'detail_hasil_json' => [
+                    'summary' => $summary,
+                    'successes' => $successes,
+                    'failures' => $failures,
+                ],
+                'dibuat_pada' => $startTime,
+                'selesai_pada' => now(),
+            ]);
+
+            return [
+                'status' => $totalGagal === 0 ? 'success' : ($totalBerhasil > 0 ? 'completed_with_warnings' : 'failed'),
+                'import_id' => $log->import_id,
+                'message' => "Proses impor selesai: {$totalBerhasil} berkas berhasil diproses, {$totalGagal} gagal.",
+                'summary' => $summary,
+                'successes' => $successes,
+                'failures' => $failures,
+            ];
+
+        } finally {
+            if ($tempExtractDir && is_dir($tempExtractDir)) {
+                $files = glob($tempExtractDir . DIRECTORY_SEPARATOR . '*');
+                if ($files) {
+                    foreach ($files as $f) {
+                        if (is_file($f)) {
+                            @unlink($f);
+                        }
+                    }
+                }
+                @rmdir($tempExtractDir);
+            }
+        }
     }
 }

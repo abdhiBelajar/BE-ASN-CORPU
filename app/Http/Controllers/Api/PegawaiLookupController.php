@@ -26,6 +26,23 @@ class PegawaiLookupController extends Controller
             ], 400);
         }
 
+        // Validasi panjang minimum parameter untuk mencegah scraping direktori pegawai
+        if (!empty($nama) && mb_strlen($nama) < 3) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pencarian nama memerlukan minimal 3 karakter untuk menjaga kinerja sistem.',
+                'data' => []
+            ], 422);
+        }
+
+        if (!empty($nip) && strlen($nip) < 4) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pencarian NIP memerlukan minimal 4 karakter numerik.',
+                'data' => []
+            ], 422);
+        }
+
         // 1. Pencarian spesifik berdasarkan NIP
         if (!empty($nip)) {
             // Cek di tabel pengguna
@@ -90,12 +107,13 @@ class PegawaiLookupController extends Controller
             ]);
         }
 
-        // 2. Pencarian autocomplete berdasarkan Nama
+        // 2. Pencarian autocomplete berdasarkan Nama (dengan sanitasi LIKE wildcard)
         if (!empty($nama)) {
+            $escapedNama = addcslashes($nama, '%_\\');
             $results = collect();
 
             // A. Ambil dari pengguna
-            $users = Pengguna::where('nama_lengkap', 'like', "%{$nama}%")
+            $users = Pengguna::where('nama_lengkap', 'like', "%{$escapedNama}%")
                 ->limit(10)
                 ->get(['nip', 'nama_lengkap', 'jabatan', 'rumpun_jabatan', 'unit_kerja']);
 
@@ -111,7 +129,7 @@ class PegawaiLookupController extends Controller
 
             // B. Ambil dari simpeg
             if ($results->count() < 10) {
-                $simpegs = PegawaiSimpeg::where('nama_lengkap', 'like', "%{$nama}%")
+                $simpegs = PegawaiSimpeg::where('nama_lengkap', 'like', "%{$escapedNama}%")
                     ->whereNotIn('nip', $results->pluck('nip'))
                     ->limit(10 - $results->count())
                     ->get(['nip', 'nama_lengkap', 'jabatan', 'rumpun_jabatan', 'unit_kerja']);

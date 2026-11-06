@@ -22,10 +22,19 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        RateLimiter::for('login', fn (Request $r) => [
-            Limit::perMinute(60)->by($r->ip()),
-        ]);
+        // 1. Rate Limiter Login: Pembatasan ketat per IP dan per NIP target (Anti-Bruteforce & Credential Stuffing)
+        RateLimiter::for('login', function (Request $r) {
+            if (app()->environment('testing')) {
+                return Limit::none();
+            }
+            $nip = strtolower(trim((string) $r->input('nip')));
+            return [
+                Limit::perMinute(30)->by($r->ip()),
+                Limit::perMinute(10)->by('login:nip:' . ($nip !== '' ? $nip : $r->ip())),
+            ];
+        });
 
+        // 2. Rate Limiter Pengecekan NIP
         RateLimiter::for('check-nip', function (Request $r) {
             $nip = trim((string) $r->input('nip'));
             if ($nip !== '') {

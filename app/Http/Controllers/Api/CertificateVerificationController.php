@@ -55,7 +55,9 @@ class CertificateVerificationController extends Controller
         $pengguna = $sertifikat->pendaftaran ? $sertifikat->pendaftaran->pengguna : null;
         $jpDet = $pembelajaran && $pembelajaran->pembelajaranJp ? $pembelajaran->pembelajaranJp->first() : null;
 
-        $durasiJp = $jpDet && $jpDet->jp_final ? (float)$jpDet->jp_final : 0;
+        $durasiJp = ($sertifikat->jp_snapshot && (float)$sertifikat->jp_snapshot > 0)
+            ? (float)$sertifikat->jp_snapshot
+            : ($jpDet && $jpDet->jp_final ? (float)$jpDet->jp_final : 0);
         $durasiJpFormatted = (int)$durasiJp == $durasiJp ? (int)$durasiJp : $durasiJp;
 
         $tglTerbit = Carbon::parse($sertifikat->tanggal_terbit)->locale('id');

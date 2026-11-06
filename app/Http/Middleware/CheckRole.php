@@ -22,6 +22,16 @@ class CheckRole
             ], 401);
         }
 
+        // Cek status keaktifan akun: jika dinonaktifkan oleh administrator BKPSDM
+        if (isset($user->status) && $user->status !== 'aktif') {
+            $user->tokens()->delete(); // Cabut seluruh token aktif demi keamanan instan
+            return response()->json([
+                'status' => 'error',
+                'error_type' => 'account_inactive',
+                'message' => 'Akun Anda sedang dinonaktifkan oleh Administrator BKPSDM. Akses ditolak.'
+            ], 403);
+        }
+
         $allowedRoles = $user->roles_list;
         if (!in_array($role, $allowedRoles, true)) {
             return response()->json([

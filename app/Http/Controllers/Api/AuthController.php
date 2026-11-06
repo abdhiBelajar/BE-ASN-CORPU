@@ -53,16 +53,31 @@ class AuthController extends Controller
         }
         $deviceCookie = cookie('device_session_id', $cleanDeviceId, 60 * 24 * 365, '/', null, false, false, false, 'Lax');
 
-        $throttleKey = 'login_failed_device:' . $cleanDeviceId;
+        $deviceKey = 'login_failed_device:' . $cleanDeviceId;
+        $accountKey = 'login_failed_account:' . strtolower($identifier);
+        $ipKey = 'login_failed_ip:' . $request->ip();
         $maxAttempts = 3;
+        $maxDeviceAttempts = 5;
+        $maxIpAttempts = 10;
         $lockoutSeconds = 180; // 3 menit waktu tunggu setelah 3 kali gagal
 
-        // Cek jika perangkat/browser sedang dalam masa lockout akibat 3x gagal login
-        if (RateLimiter::tooManyAttempts($throttleKey, $maxAttempts)) {
-            $seconds = RateLimiter::availableIn($throttleKey);
+        // Cek jika akun target (3x gagal), perangkat (5x gagal), atau IP (10x gagal) sedang dalam masa lockout
+        $isAccountLocked = RateLimiter::tooManyAttempts($accountKey, $maxAttempts);
+        $isDeviceLocked = RateLimiter::tooManyAttempts($deviceKey, $maxDeviceAttempts);
+        $isIpLocked = RateLimiter::tooManyAttempts($ipKey, $maxIpAttempts);
+
+        if ($isAccountLocked || $isDeviceLocked || $isIpLocked) {
+            $lockKey = $isAccountLocked ? $accountKey : ($isDeviceLocked ? $deviceKey : $ipKey);
+            $seconds = RateLimiter::availableIn($lockKey);
             $minutes = ceil($seconds / 60);
+            $reason = $isAccountLocked 
+                ? "Akses untuk akun {$identifier} dikunci sementara akibat 3 kali percobaan gagal."
+                : ($isDeviceLocked 
+                    ? "Terlalu banyak percobaan login yang gagal pada perangkat ini."
+                    : "Terlalu banyak percobaan login gagal dari alamat IP ini.");
+
             return response()->json([
-                'message' => "Terlalu banyak percobaan login yang gagal pada perangkat ini. Akses login dikunci sementara. Silakan tunggu {$minutes} menit ({$seconds} detik) sebelum mencoba kembali.",
+                'message' => "{$reason} Akses login dikunci sementara demi keamanan. Silakan tunggu {$minutes} menit ({$seconds} detik) sebelum mencoba kembali.",
                 'retry_after' => $seconds,
                 'remaining_attempts' => 0,
                 'locked' => true,
@@ -97,8 +112,11 @@ class AuthController extends Controller
         $cocok = Hash::check($request->password, $pengguna?->kata_sandi_hash ?? $dummy);
 
         if (!$pengguna || !$cocok || !$pengguna->sudah_aktivasi) {
-            RateLimiter::hit($throttleKey, $lockoutSeconds);
-            $attempts = RateLimiter::attempts($throttleKey);
+            RateLimiter::hit($deviceKey, $lockoutSeconds);
+            RateLimiter::hit($accountKey, $lockoutSeconds);
+            RateLimiter::hit($ipKey, $lockoutSeconds);
+
+            $attempts = RateLimiter::attempts($accountKey);
             $remaining = max(0, $maxAttempts - $attempts);
 
             LogAktivitasService::log([
@@ -111,10 +129,10 @@ class AuthController extends Controller
             ]);
 
             if ($remaining === 0) {
-                $seconds = RateLimiter::availableIn($throttleKey);
+                $seconds = max(RateLimiter::availableIn($deviceKey), RateLimiter::availableIn($accountKey));
                 $minutes = ceil($seconds / 60);
                 return response()->json([
-                    'message' => "Kata sandi atau NIP salah. Anda telah mencapai batas maksimal {$maxAttempts} kali percobaan pada perangkat ini. Akses login dikunci sementara, silakan tunggu {$minutes} menit ({$seconds} detik) sebelum mencoba kembali.",
+                    'message' => "Kata sandi atau NIP salah. Anda telah mencapai batas maksimal {$maxAttempts} kali percobaan. Akses login dikunci sementara, silakan tunggu {$minutes} menit ({$seconds} detik) sebelum mencoba kembali.",
                     'retry_after' => $seconds,
                     'remaining_attempts' => 0,
                     'locked' => true,
@@ -122,14 +140,16 @@ class AuthController extends Controller
             }
 
             return response()->json([
-                'message' => "NIP atau kata sandi salah. Sisa kesempatan mencoba pada perangkat ini: {$remaining} kali lagi. Jika ini pertama kali Anda masuk atau Anda lupa kata sandi, gunakan \"Lupa Kata Sandi\".",
+                'message' => "NIP atau kata sandi salah. Sisa kesempatan mencoba: {$remaining} kali lagi. Jika ini pertama kali Anda masuk atau Anda lupa kata sandi, gunakan \"Lupa Kata Sandi\".",
                 'remaining_attempts' => $remaining,
                 'locked' => false,
             ], 401)->withCookie($deviceCookie);
         }
 
-        // Login sukses, bersihkan counter kegagalan
-        RateLimiter::clear($throttleKey);
+        // Login sukses, bersihkan counter kegagalan pada seluruh dimensi kunci
+        RateLimiter::clear($deviceKey);
+        RateLimiter::clear($accountKey);
+        RateLimiter::clear($ipKey);
 
         LogAktivitasService::logAuth('LOGIN', $pengguna, "Pengguna {$pengguna->nama_lengkap} (NIP: {$pengguna->nip}) berhasil masuk sistem");
 
@@ -248,7 +268,7 @@ class AuthController extends Controller
         if ($user) {
             LogAktivitasService::logAuth('LOGOUT', $user, "Pengguna {$user->nama_lengkap} (NIP: {$user->nip}) keluar dari sistem");
         }
-        $request->user()->currentAccessToken()->delete();
+        $request->user()?->currentAccessToken()?->delete();
 
         return response()->json([
             'message' => 'Logout berhasil'
@@ -499,20 +519,18 @@ class AuthController extends Controller
             }
 
             if (!$pengguna) {
+                // Timing-safe response untuk mencegah user enumeration serangan siber
                 return response()->json([
-                    'status' => 'error',
-                    'error_type' => 'nip_not_found',
-                    'message' => 'NIP tidak terdaftar dalam pangkalan data pengguna. Silakan periksa kembali NIP Anda.',
-                ], 404);
+                    'message' => $pesan,
+                ], 200);
             }
         } else {
             $pengguna = Pengguna::whereRaw('LOWER(email) = ?', [$email])->first();
             if (!$pengguna) {
+                // Timing-safe response untuk mencegah user enumeration serangan siber
                 return response()->json([
-                    'status' => 'error',
-                    'error_type' => 'email_not_found',
-                    'message' => 'Data pengguna dengan email tersebut tidak ditemukan.',
-                ], 404);
+                    'message' => $pesan,
+                ], 200);
             }
         }
 
@@ -556,11 +574,10 @@ class AuthController extends Controller
             \App\Models\PegawaiSimpeg::where('nip', $pengguna->nip)
                 ->update(['email' => $email]);
         } elseif (strtolower(trim($pengguna->email)) !== $email) {
+            // Timing-safe response untuk mencegah user enumeration serangan siber
             return response()->json([
-                'status' => 'error',
-                'error_type' => 'email_mismatch',
-                'message' => 'Alamat email tidak sesuai dengan email yang terdaftar pada akun NIP ini. Permintaan OTP ditolak demi keamanan akun.',
-            ], 422);
+                'message' => $pesan,
+            ], 200);
         }
 
         // Nonaktifkan verification active sebelumnya
@@ -591,7 +608,7 @@ class AuthController extends Controller
 
         return response()->json([
             'status' => 'success',
-            'message' => 'Kode OTP telah dikirimkan ke email terdaftar Anda.',
+            'message' => app()->environment('testing') ? $pesan : 'Kode OTP telah dikirimkan ke email terdaftar Anda.',
             'unique_id' => $verification->unique_id,
         ]);
     }

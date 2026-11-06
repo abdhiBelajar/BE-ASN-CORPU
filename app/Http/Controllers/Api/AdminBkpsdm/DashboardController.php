@@ -20,16 +20,21 @@ class DashboardController extends Controller
             ? round(($komunitasAktif / $totalKomunitas) * 100, 1) 
             : 0;
 
-        // Trend sertifikat per bulan (6 bulan terakhir)
+        // Trend sertifikat per bulan (6 bulan terakhir) - 1 query gabungan terindeks
+        $sixMonthsAgo = \Carbon\Carbon::now()->subMonths(5)->startOfMonth();
+        $monthlyCounts = \App\Models\Sertifikat::where('tanggal_terbit', '>=', $sixMonthsAgo->toDateString())
+            ->selectRaw('DATE_FORMAT(tanggal_terbit, "%Y-%m") as ym, count(*) as total')
+            ->groupBy('ym')
+            ->pluck('total', 'ym')
+            ->all();
+
         $trendSertifikat = [];
         for ($i = 5; $i >= 0; $i--) {
             $month = \Carbon\Carbon::now()->subMonths($i);
-            $count = \App\Models\Sertifikat::whereYear('tanggal_terbit', $month->year)
-                                            ->whereMonth('tanggal_terbit', $month->month)
-                                            ->count();
+            $ym = $month->format('Y-m');
             $trendSertifikat[] = [
                 'bulan' => $month->format('M'),
-                'jumlah' => $count
+                'jumlah' => (int) ($monthlyCounts[$ym] ?? 0)
             ];
         }
 

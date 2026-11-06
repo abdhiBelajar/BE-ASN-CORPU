@@ -16,6 +16,11 @@ class PembelajaranController extends Controller
                             
         $pembelajaran = \App\Models\Pembelajaran::whereIn('komunitas_id', $komunitasIds)
                             ->with(['komunitas', 'pembelajaranJp', 'modul.materi', 'validasi', 'kategoriKursus'])
+                            ->withCount([
+                                'pendaftaran as total_peserta_count',
+                                'pendaftaranPending as pending_request_count'
+                            ])
+                            ->withAvg('pendaftaran as avg_persentase_progres', 'persentase_progres')
                             ->get()
                             ->map(function ($c) use ($user) {
                                 $totalModul = $c->modul ? $c->modul->count() : 0;
@@ -23,9 +28,8 @@ class PembelajaranController extends Controller
                                     ? ($c->pembelajaranJp->first()->jp_final ?? $c->pembelajaranJp->first()->jp_dihitung_sistem)
                                     : round($c->modul ? $c->modul->sum('jp_modul') : 0, 1);
 
-                                $pendaftaran = \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $c->pembelajaran_id)->get();
-                                $totalPeserta = $pendaftaran->count();
-                                $avgProg = $totalPeserta > 0 ? round($pendaftaran->avg('persentase_progres') ?? 0, 1) : 0;
+                                $totalPeserta = (int) ($c->total_peserta_count ?? 0);
+                                $avgProg = $totalPeserta > 0 ? round((float) ($c->avg_persentase_progres ?? 0), 1) : 0;
 
                                 $c->modules_count = $totalModul;
                                 $c->modules = $totalModul;
@@ -35,7 +39,7 @@ class PembelajaranController extends Controller
                                 $c->avg_progres = $avgProg;
                                 $c->butuh_persetujuan = (bool) $c->butuh_persetujuan;
                                 $c->wajib_kode_akses = (bool) $c->wajib_kode_akses;
-                                $c->pending_request_count = \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $c->pembelajaran_id)->where('status_persetujuan', 'menunggu')->count();
+                                $c->pending_request_count = (int) ($c->pending_request_count ?? 0);
                                 $c->dapat_dikelola = $user->bisaMengelolaPembelajaran($c);
                                 return $c;
                             });

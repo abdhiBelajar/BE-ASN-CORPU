@@ -202,6 +202,12 @@ class PostTestController extends Controller
                 $lockedPendaftaran->diselesaikan_pada = now();
                 $lockedPendaftaran->save();
 
+                $pembelajaran = $postTest->pembelajaran;
+                $jpDet = $pembelajaran ? $pembelajaran->pembelajaranJp->first() : null;
+                $jplVal = $jpDet && $jpDet->jp_final ? (float)$jpDet->jp_final : 0;
+                $isKpk = $pembelajaran ? $pembelajaran->isKpkCourse() : false;
+                $tersediaPada = $isKpk ? now()->addDays(3) : now();
+
                 $certService = app(\App\Services\CertificateService::class);
                 $sertifikatModel = Sertifikat::where('pendaftaran_id', $lockedPendaftaran->pendaftaran_id)->first();
 
@@ -216,6 +222,9 @@ class PostTestController extends Controller
                                 'nama_lengkap_snapshot' => $user->nama_lengkap ?? 'Peserta',
                                 'nip_snapshot' => $user->nip ?? '-',
                                 'unit_kerja_snapshot' => $user->unit_kerja ?? 'Pemerintah Kabupaten Buleleng',
+                                'jp_snapshot' => $jplVal,
+                                'status_tte' => Sertifikat::STATUS_GENERATING_DRAFT,
+                                'tersedia_untuk_peserta_pada' => $tersediaPada,
                                 'tanggal_terbit' => now(),
                                 'tautan_berkas' => '-'
                             ]);
@@ -241,12 +250,16 @@ class PostTestController extends Controller
                     }
                 }
 
-                // Hook sinkronisasi otomatis ke SIMPEG (PRD PST-11)
+                // Dispatch background queue job untuk pre-generate draft PDF ke private storage
                 if ($sertifikatModel) {
                     try {
-                        $pembelajaran = $postTest->pembelajaran;
-                        $jpDet = $pembelajaran ? $pembelajaran->pembelajaranJp->first() : null;
-                        $jplVal = $jpDet ? $jpDet->jp_final : 0;
+                        \App\Jobs\GenerateCertificateDraftJob::dispatch($sertifikatModel);
+                    } catch (\Throwable $e) {
+                        \Illuminate\Support\Facades\Log::warning('GenerateCertificateDraftJob dispatch warning: ' . $e->getMessage());
+                    }
+
+                    // Hook sinkronisasi otomatis ke SIMPEG (PRD PST-11)
+                    try {
                         app(\App\Services\SimpegApiService::class)->syncSertifikat(
                             $user->nip,
                             $sertifikatModel->nomor_sertifikat,
@@ -308,6 +321,9 @@ class PostTestController extends Controller
                     'nip' => $user->nip,
                     'jpl' => $jpl,
                     'is_kpk' => $cooldownInfo['is_kpk'],
+                    'status_tte' => $sertifikatModel->status_tte ?? ($cooldownInfo['status_tte'] ?? null),
+                    'is_signed' => $sertifikatModel?->status_tte === Sertifikat::STATUS_SIGNED || ($cooldownInfo['is_signed'] ?? false),
+                    'is_accessible' => $sertifikatModel ? $sertifikatModel->isAccessibleByParticipant() : !($cooldownInfo['cooldown'] ?? false),
                     'cooldown' => $cooldownInfo['cooldown'],
                     'selesai_pada' => $cooldownInfo['selesai_pada'],
                     'tersedia_pada' => $cooldownInfo['tersedia_pada'],

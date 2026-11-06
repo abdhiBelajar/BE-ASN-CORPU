@@ -26,6 +26,65 @@ class WebviewProxyController extends Controller
             );
         }
 
+        // Proteksi Keamanan Anti-SSRF (Server-Side Request Forgery)
+        $parsed = parse_url($targetUrl);
+        $scheme = strtolower($parsed['scheme'] ?? '');
+        $host = strtolower($parsed['host'] ?? '');
+        $port = isset($parsed['port']) ? (int) $parsed['port'] : null;
+
+        // 1. Skema hanya boleh http atau https
+        if (!in_array($scheme, ['http', 'https'], true)) {
+            return response(
+                '<div style="font-family:sans-serif;padding:30px;text-align:center;color:#e11d48;">'
+                . '<h3>Akses Ditolak</h3><p>Protokol URL tidak didukung demi keamanan sistem.</p>'
+                . '</div>',
+                403,
+                ['Content-Type' => 'text/html; charset=utf-8']
+            );
+        }
+
+        // 2. Blokir alamat internal/loopback/hostnames
+        if (in_array($host, ['localhost', '127.0.0.1', '::1', '0.0.0.0', 'host.docker.internal'], true)) {
+            return response(
+                '<div style="font-family:sans-serif;padding:30px;text-align:center;color:#e11d48;">'
+                . '<h3>Akses Ditolak</h3><p>Akses ke host internal/loopback diblokir demi keamanan server (Anti-SSRF).</p>'
+                . '</div>',
+                403,
+                ['Content-Type' => 'text/html; charset=utf-8']
+            );
+        }
+
+        // 3. Resolusi DNS dan validasi rentang IP privat/reserved (RFC 1918, RFC 3927)
+        $ip = @gethostbyname($host);
+        if ($ip && filter_var($ip, FILTER_VALIDATE_IP)) {
+            $isPublicIp = filter_var(
+                $ip,
+                FILTER_VALIDATE_IP,
+                FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE
+            );
+
+            if ($isPublicIp === false) {
+                return response(
+                    '<div style="font-family:sans-serif;padding:30px;text-align:center;color:#e11d48;">'
+                    . '<h3>Akses Ditolak</h3><p>Akses ke alamat IP jaringan privat server diblokir demi keamanan (Anti-SSRF).</p>'
+                    . '</div>',
+                    403,
+                    ['Content-Type' => 'text/html; charset=utf-8']
+                );
+            }
+        }
+
+        // 4. Batasi port non-standar (hanya izinkan port web standar)
+        if ($port !== null && !in_array($port, [80, 443, 8080, 8443], true)) {
+            return response(
+                '<div style="font-family:sans-serif;padding:30px;text-align:center;color:#e11d48;">'
+                . '<h3>Akses Ditolak</h3><p>Port jaringan yang diminta tidak diizinkan.</p>'
+                . '</div>',
+                403,
+                ['Content-Type' => 'text/html; charset=utf-8']
+            );
+        }
+
         try {
             // Gunakan Cache agar navigasi, preview, dan refresh super cepat tanpa timeout berulang
             $cacheKey = 'webview_proxy_' . md5($targetUrl);

@@ -15,6 +15,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->trustProxies(at: '*');
         $middleware->alias([
             'role' => \App\Http\Middleware\CheckRole::class,
+            'account_active' => \App\Http\Middleware\EnsureAccountIsActive::class,
         ]);
         $middleware->redirectGuestsTo(function (\Illuminate\Http\Request $request) {
             if ($request->is('api/*') || $request->expectsJson()) {
@@ -29,6 +30,19 @@ return Application::configure(basePath: dirname(__DIR__))
                 return response()->json([
                     'message' => 'Unauthenticated.'
                 ], 401);
+            }
+        });
+
+        // Defensive database error shielding for API (Keamanan Database: Mencegah kebocoran skema SQL di API)
+        $exceptions->render(function (\Illuminate\Database\QueryException $e, \Illuminate\Http\Request $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                if (!config('app.debug')) {
+                    \Illuminate\Support\Facades\Log::error('Database Error: ' . $e->getMessage());
+                    return response()->json([
+                        'status' => 'error',
+                        'message' => 'Terjadi kendala pada pemrosesan basis data sistem. Permintaan tidak dapat dilanjutkan.'
+                    ], 500);
+                }
             }
         });
     })->create();

@@ -43,20 +43,14 @@ class DashboardController extends Controller
             }])
             ->get();
 
-        // Sinkronisasi otomatis setiap progres pendaftaran user terhadap modul/materi terbaru
+        // Sinkronisasi otomatis hanya untuk pelatihan aktif yang sedang berjalan
         foreach ($pendaftaran as $p) {
-            \App\Services\CourseProgressService::syncUserProgress($p);
+            $isCompleted = (float) $p->persentase_progres >= 100 || in_array($p->status_pendaftaran, ['selesai', 'lulus'], true);
+            if (!$isCompleted) {
+                \App\Services\CourseProgressService::syncUserProgress($p);
+                $p->refresh();
+            }
         }
-
-        // Ambil ulang data pendaftaran setelah sinkronisasi
-        $pendaftaran = PendaftaranPembelajaran::where('pengguna_id', $penggunaId)
-            ->where(function($q) {
-                $q->whereNull('status_persetujuan')->orWhere('status_persetujuan', 'disetujui');
-            })
-            ->with(['pembelajaran' => function($q) {
-                $q->withCount('modul')->with('pembelajaranJp');
-            }])
-            ->get();
 
         // Pelatihan aktif: pelatihan yang belum selesai 100% dan bukan status selesai/lulus
         $aktif = $pendaftaran->filter(function($p) {

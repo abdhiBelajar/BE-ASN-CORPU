@@ -33,7 +33,8 @@ Route::get('/sertifikat/validasi/{code}', [\App\Http\Controllers\Api\Certificate
 Route::get('/kategori-kursus', [KategoriKursusController::class, 'index']);
 
 // Webview Proxy Endpoint untuk Materi Tautan Web (mengeliminasi batasan X-Frame-Options)
-Route::get('/webview-proxy', [\App\Http\Controllers\Api\WebviewProxyController::class, 'proxy']);
+Route::get('/webview-proxy', [\App\Http\Controllers\Api\WebviewProxyController::class, 'proxy'])
+    ->middleware('throttle:30,1');
 
 // Register Komunitas & Master Dropdown
 Route::get('/komunitas/available-names', [\App\Http\Controllers\Api\KomunitasRegistrationController::class, 'getAvailableNames']);
@@ -44,7 +45,7 @@ Route::post('/komunitas/register', [\App\Http\Controllers\Api\KomunitasRegistrat
 Route::get('/pegawai/lookup', [\App\Http\Controllers\Api\PegawaiLookupController::class, 'lookup'])
     ->middleware('throttle:60,1');
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'account_active'])->group(function () {
     Route::get('/me', [AuthController::class, 'me']);
     Route::post('/change-password/request-otp', [AuthController::class, 'changePasswordRequestOtp'])->middleware('throttle:6,1');
     Route::post('/change-password/verify', [AuthController::class, 'changePasswordVerify'])->middleware('throttle:6,1');
@@ -83,6 +84,11 @@ Route::middleware(['auth:sanctum', 'role:admin_bkpsdm'])->prefix('admin-bkpsdm')
     // Laporan
     Route::get('/laporan/peserta', [LaporanController::class, 'peserta']);
     Route::get('/laporan/peserta/export', [LaporanController::class, 'exportPeserta']);
+    Route::get('/laporan/sertifikat/kpk-courses', [LaporanController::class, 'listKpkCourses']);
+    Route::get('/laporan/sertifikat/courses-for-import', [LaporanController::class, 'listCoursesForImport']);
+    Route::get('/laporan/sertifikat/courses/{id}/participants', [LaporanController::class, 'getCourseParticipantsForImport']);
+    Route::get('/laporan/sertifikat/export-kpk-zip', [LaporanController::class, 'exportKpkCertificatesZip']);
+    Route::post('/laporan/sertifikat/import-tte', [LaporanController::class, 'importTte']);
     Route::get('/laporan/ulasan', [LaporanController::class, 'ulasan']);
 
     // Riwayat Validasi & Pemindaian Sertifikat

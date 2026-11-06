@@ -17,6 +17,7 @@ class LaporanController extends Controller
         $pendaftaranQuery = \App\Models\PendaftaranPembelajaran::with([
             'pengguna',
             'pembelajaran.komunitas',
+            'pembelajaran.kategoriKursus',
             'sertifikat',
             'ulasan'
         ]);
@@ -73,12 +74,15 @@ class LaporanController extends Controller
                 'jenis_pelatihan' => $p->pembelajaran?->kategori ?? 'Pengembangan Kompetensi',
                 'progres' => (float) ($p->persentase_progres ?? 0),
                 'status_pendaftaran' => $p->status_pendaftaran,
+                'is_kpk' => (bool) ($p->pembelajaran ? $p->pembelajaran->isKpkCourse() : false),
                 'tanggal_daftar' => $p->terdaftar_pada,
                 'tanggal_selesai' => $p->diselesaikan_pada,
                 'has_sertifikat' => !is_null($p->sertifikat),
                 'sertifikat' => $p->sertifikat ? [
                     'sertifikat_id' => $p->sertifikat->sertifikat_id,
                     'nomor_sertifikat' => $p->sertifikat->nomor_sertifikat,
+                    'status_tte' => $p->sertifikat->status_tte ?? 'draft_ready',
+                    'signed_file_path' => $p->sertifikat->signed_file_path,
                     'file_sertifikat_path' => $p->sertifikat->file_sertifikat_path,
                     'diterbitkan_pada' => $p->sertifikat->diterbitkan_pada,
                     'download_url' => url('/api/admin-bkpsdm/sertifikat/' . $p->sertifikat->sertifikat_id . '/download'),
@@ -124,6 +128,7 @@ class LaporanController extends Controller
                     'jenis_pelatihan' => '-',
                     'progres' => 0,
                     'status_pendaftaran' => 'Belum Mulai',
+                    'is_kpk' => false,
                     'tanggal_daftar' => null,
                     'tanggal_selesai' => null,
                     'has_sertifikat' => false,
@@ -323,5 +328,292 @@ class LaporanController extends Controller
                 'ulasan' => $items
             ]
         ]);
+    }
+
+    /**
+     * Mendapatkan daftar kursus yang masuk dalam kategori KPK beserta statistik peserta lulus
+     */
+    public function listKpkCourses()
+    {
+        $courses = \App\Models\Pembelajaran::with(['kategoriKursus', 'komunitas'])
+            ->get()
+            ->filter(fn($c) => $c->isKpkCourse())
+            ->values()
+            ->map(function ($c) {
+                $totalLulus = \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $c->pembelajaran_id)
+                    ->whereIn('status_pendaftaran', ['lulus', 'selesai'])
+                    ->count();
+
+                $totalSertifikat = \App\Models\Sertifikat::whereHas('pendaftaran', function ($q) use ($c) {
+                    $q->where('pembelajaran_id', $c->pembelajaran_id);
+                })->count();
+
+                // Sertifikat yang sudah ber-TTE resmi B-Sign (signed)
+                $totalSignedTte = \App\Models\Sertifikat::whereHas('pendaftaran', function ($q) use ($c) {
+                    $q->where('pembelajaran_id', $c->pembelajaran_id);
+                })->where('status_tte', \App\Models\Sertifikat::STATUS_SIGNED)->count();
+
+                // Peserta lulus yang belum memiliki sertifikat TTE resmi (antrean ekspor TTE B-Sign)
+                $totalPendingTte = max(0, $totalLulus - $totalSignedTte);
+
+                return [
+                    'pembelajaran_id' => $c->pembelajaran_id,
+                    'judul_pembelajaran' => $c->judul_pembelajaran,
+                    'nama_komunitas' => $c->komunitas?->nama_komunitas ?? 'BKPSDM',
+                    'kategori' => $c->kategori,
+                    'total_lulus' => $totalLulus,
+                    'total_sertifikat' => $totalSertifikat,
+                    'total_signed_tte' => $totalSignedTte,
+                    'total_pending_tte' => $totalPendingTte,
+                ];
+            });
+
+        return response()->json([
+            'message' => 'Daftar kursus kategori KPK berhasil diambil',
+            'data' => $courses
+        ]);
+    }
+
+    /**
+     * Bulk export sertifikat peserta kursus KPK ke dalam arsip ZIP
+     * di mana setiap berkas PDF di dalam ZIP dinamai dengan NIP peserta: {NIP}.pdf (atau {NIP}_signed.pdf).
+     * Menerapkan Rule Anti-Repetisi: Default hanya mengekspor sertifikat yang belum ber-TTE resmi (status_tte != signed).
+     */
+    public function exportKpkCertificatesZip(Request $request)
+    {
+        @ini_set('max_execution_time', 300);
+        @ini_set('memory_limit', '512M');
+
+        $pembelajaranId = $request->input('pembelajaran_id');
+        $useSignedSuffix = $request->boolean('signed') || $request->input('format') === 'signed' || $request->input('format') === 'nip_signed';
+        $scope = $request->input('scope', 'pending_tte'); // 'pending_tte' (hanya belum TTE) atau 'all' (semua peserta lulus)
+
+        $query = \App\Models\PendaftaranPembelajaran::with([
+            'pengguna',
+            'pembelajaran.kategoriKursus',
+            'pembelajaran.pembelajaranJp',
+            'pembelajaran.komunitas',
+            'sertifikat'
+        ])->whereIn('status_pendaftaran', ['lulus', 'selesai']);
+
+        if ($pembelajaranId && $pembelajaranId !== 'all') {
+            $query->where('pembelajaran_id', $pembelajaranId);
+        }
+
+        // Rule Anti-Repetisi: Jika scope !== 'all', kecualikan sertifikat yang telah berstatus signed TTE
+        if ($scope !== 'all') {
+            $query->where(function ($q) {
+                $q->whereDoesntHave('sertifikat')
+                  ->orWhereHas('sertifikat', function ($sq) {
+                      $sq->where('status_tte', '!=', \App\Models\Sertifikat::STATUS_SIGNED);
+                  });
+            });
+        }
+
+        if ($request->filled('search')) {
+            $search = $request->search;
+            $query->whereHas('pengguna', function ($q) use ($search) {
+                $q->where('nama_lengkap', 'like', "%{$search}%")
+                  ->orWhere('nip', 'like', "%{$search}%");
+            });
+        }
+
+        $pendaftarans = $query->latest('diselesaikan_pada')->get()->filter(function ($p) {
+            return $p->pembelajaran && $p->pembelajaran->isKpkCourse();
+        });
+
+        if ($pendaftarans->isEmpty()) {
+            $message = $scope !== 'all'
+                ? 'Seluruh sertifikat peserta pada kursus KPK yang dipilih telah memiliki tanda tangan elektronik (TTE) resmi B-Sign. Tidak ada berkas baru yang perlu diekspor untuk pengajuan TTE.'
+                : 'Tidak ditemukan peserta lulus dengan sertifikat pada kursus KPK yang dipilih.';
+
+            return response()->json([
+                'message' => $message,
+                'total_exported' => 0,
+                'scope' => $scope,
+            ], 422);
+        }
+
+        $certService = app(\App\Services\CertificateService::class);
+        $courseSlug = $pembelajaranId && $pembelajaranId !== 'all' ? 'Kursus_' . $pembelajaranId : 'Semua_Kursus';
+        $zipFileName = 'Sertifikat_KPK_' . $courseSlug . '_' . date('Ymd_His') . '.zip';
+        $zipPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . $zipFileName;
+
+        $zip = new \ZipArchive();
+        if ($zip->open($zipPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
+            return response()->json(['message' => 'Gagal menginisialisasi berkas ZIP pada server.'], 500);
+        }
+
+        $usedFilenames = [];
+        $totalExported = 0;
+
+        foreach ($pendaftarans as $pendaftaran) {
+            $sertifikat = $pendaftaran->sertifikat;
+            if (!$sertifikat) {
+                $user = $pendaftaran->pengguna;
+                $pemb = $pendaftaran->pembelajaran;
+                $jpDet = $pemb?->pembelajaranJp ? $pemb->pembelajaranJp->first() : null;
+                $jpVal = $jpDet && $jpDet->jp_final ? (float)$jpDet->jp_final : 0;
+
+                $sertifikat = \App\Models\Sertifikat::firstOrCreate([
+                    'pendaftaran_id' => $pendaftaran->pendaftaran_id
+                ], [
+                    'nomor_sertifikat' => $certService->generateNomorSertifikat(now()),
+                    'verification_code' => $certService->generateVerificationCode(),
+                    'nama_lengkap_snapshot' => $user->nama_lengkap ?? 'Peserta',
+                    'nip_snapshot' => $user->nip ?? '-',
+                    'unit_kerja_snapshot' => $user->unit_kerja ?? 'Pemerintah Kabupaten Buleleng',
+                    'jp_snapshot' => $jpVal,
+                    'tanggal_terbit' => $pendaftaran->diselesaikan_pada ?? now(),
+                    'tautan_berkas' => '-'
+                ]);
+                $sertifikat->setRelation('pendaftaran', $pendaftaran);
+            }
+
+            $filename = $certService->getCertificateFilename($sertifikat, $useSignedSuffix);
+
+            if (isset($usedFilenames[$filename])) {
+                $usedFilenames[$filename]++;
+                $ext = pathinfo($filename, PATHINFO_EXTENSION);
+                $base = pathinfo($filename, PATHINFO_FILENAME);
+                $filename = "{$base}_{$usedFilenames[$filename]}.{$ext}";
+            } else {
+                $usedFilenames[$filename] = 1;
+            }
+
+            // Utamakan membaca langsung berkas draft/signed yang sudah siap di disk private
+            $diskPath = $certService->getCertificateStoragePath($sertifikat);
+            if ($diskPath && file_exists($diskPath)) {
+                $zip->addFile($diskPath, $filename);
+            } else {
+                // Fallback render & simpan ke private disk sekaligus
+                try {
+                    $certService->generateAndStoreDraftPdf($sertifikat);
+                    $newDiskPath = $certService->getCertificateStoragePath($sertifikat);
+                    if ($newDiskPath && file_exists($newDiskPath)) {
+                        $zip->addFile($newDiskPath, $filename);
+                    } else {
+                        $pdfDom = $certService->renderPdf($sertifikat);
+                        $zip->addFromString($filename, $pdfDom->output());
+                    }
+                } catch (\Throwable $e) {
+                    $pdfDom = $certService->renderPdf($sertifikat);
+                    $zip->addFromString($filename, $pdfDom->output());
+                }
+            }
+
+            // Update status state machine: exported_for_tte (jika belum berstatus signed)
+            if ($sertifikat->status_tte !== \App\Models\Sertifikat::STATUS_SIGNED) {
+                $sertifikat->update([
+                    'diekspor_tte_pada' => now(),
+                    'status_tte' => \App\Models\Sertifikat::STATUS_EXPORTED_FOR_TTE
+                ]);
+            } else {
+                $sertifikat->update(['diekspor_tte_pada' => now()]);
+            }
+
+            $zip->setCompressionName($filename, \ZipArchive::CM_STORE);
+            $totalExported++;
+        }
+
+        $zip->close();
+
+        return response()->download($zipPath, $zipFileName, [
+            'Content-Type' => 'application/zip',
+            'X-Total-Exported' => $totalExported,
+        ])->deleteFileAfterSend(true);
+    }
+
+    /**
+     * Mendapatkan daftar kursus untuk seleksi target impor sertifikat TTE
+     */
+    public function listCoursesForImport()
+    {
+        $courses = \App\Models\Pembelajaran::with(['kategoriKursus', 'komunitas'])
+            ->get()
+            ->map(function ($c) {
+                return [
+                    'pembelajaran_id' => $c->pembelajaran_id,
+                    'judul_pembelajaran' => $c->judul_pembelajaran,
+                    'nama_komunitas' => $c->komunitas?->nama_komunitas ?? 'BKPSDM',
+                    'is_kpk' => $c->isKpkCourse(),
+                    'total_lulus' => \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $c->pembelajaran_id)
+                        ->whereIn('status_pendaftaran', ['lulus', 'selesai'])
+                        ->count(),
+                ];
+            });
+
+        return response()->json([
+            'message' => 'Daftar kursus untuk impor TTE berhasil diambil',
+            'data' => $courses
+        ]);
+    }
+
+    /**
+     * Mendapatkan daftar NIP dan nama peserta pada kursus tertentu untuk pencocokan berkas di form impor
+     */
+    public function getCourseParticipantsForImport($pembelajaranId)
+    {
+        $pembelajaran = \App\Models\Pembelajaran::findOrFail($pembelajaranId);
+
+        $pendaftarans = \App\Models\PendaftaranPembelajaran::with(['pengguna', 'sertifikat'])
+            ->where('pembelajaran_id', $pembelajaranId)
+            ->whereIn('status_pendaftaran', ['lulus', 'selesai'])
+            ->get();
+
+        $participants = $pendaftarans->map(function ($p) {
+            $nip = trim((string)($p->pengguna?->nip ?? $p->sertifikat?->nip_snapshot ?? ''));
+            $cleanNip = preg_replace('/[^0-9A-Za-z_-]/', '', $nip);
+
+            return [
+                'pendaftaran_id' => $p->pendaftaran_id,
+                'pengguna_id' => $p->pengguna?->pengguna_id,
+                'nip' => $nip,
+                'clean_nip' => $cleanNip,
+                'nama_lengkap' => $p->pengguna?->nama_lengkap ?? $p->sertifikat?->nama_lengkap_snapshot ?? 'Peserta',
+                'status_pendaftaran' => $p->status_pendaftaran,
+                'status_tte' => $p->sertifikat?->status_tte ?? 'draft_ready',
+                'sertifikat_id' => $p->sertifikat?->sertifikat_id,
+                'nomor_sertifikat' => $p->sertifikat?->nomor_sertifikat,
+            ];
+        })->filter(fn($p) => !empty($p['clean_nip']) && $p['clean_nip'] !== '-')->values();
+
+        return response()->json([
+            'message' => 'Daftar peserta untuk pencocokan NIP berhasil diambil',
+            'data' => [
+                'pembelajaran_id' => $pembelajaran->pembelajaran_id,
+                'judul_pembelajaran' => $pembelajaran->judul_pembelajaran,
+                'total_peserta_lulus' => $participants->count(),
+                'participants' => $participants,
+            ]
+        ]);
+    }
+
+    /**
+     * Endpoint penerimaan berkas ZIP atau Multi-PDF hasil TTE B-Sign eksternal
+     */
+    public function importTte(Request $request)
+    {
+        $request->validate([
+            'pembelajaran_id' => 'required|exists:pembelajaran,pembelajaran_id',
+            'file_zip' => 'nullable|file|mimes:zip|max:102400',
+            'files' => 'nullable|array',
+            'files.*' => 'file|mimes:pdf|max:10240',
+        ]);
+
+        if (!$request->hasFile('file_zip') && !$request->hasFile('files')) {
+            return response()->json([
+                'message' => 'Silakan pilih berkas arsip .ZIP atau kumpulan berkas .PDF ber-TTE untuk diunggah.'
+            ], 422);
+        }
+
+        $pembelajaranId = (int)$request->input('pembelajaran_id');
+        $adminId = $request->user()?->pengguna_id;
+        $input = $request->hasFile('file_zip') ? $request->file('file_zip') : $request->file('files');
+
+        $certService = app(\App\Services\CertificateService::class);
+        $result = $certService->importSignedZipOrFiles($pembelajaranId, $input, $adminId);
+
+        return response()->json($result);
     }
 }
