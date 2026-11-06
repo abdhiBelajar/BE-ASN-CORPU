@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\AdminBkpsdm;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class LaporanController extends Controller
 {
@@ -461,18 +462,27 @@ class LaporanController extends Controller
                 $jpDet = $pemb?->pembelajaranJp ? $pemb->pembelajaranJp->first() : null;
                 $jpVal = $jpDet && $jpDet->jp_final ? (float)$jpDet->jp_final : 0;
 
-                $sertifikat = \App\Models\Sertifikat::firstOrCreate([
-                    'pendaftaran_id' => $pendaftaran->pendaftaran_id
-                ], [
-                    'nomor_sertifikat' => $certService->generateNomorSertifikat(now()),
-                    'verification_code' => $certService->generateVerificationCode(),
-                    'nama_lengkap_snapshot' => $user->nama_lengkap ?? 'Peserta',
-                    'nip_snapshot' => $user->nip ?? '-',
-                    'unit_kerja_snapshot' => $user->unit_kerja ?? 'Pemerintah Kabupaten Buleleng',
-                    'jp_snapshot' => $jpVal,
-                    'tanggal_terbit' => $pendaftaran->diselesaikan_pada ?? now(),
-                    'tautan_berkas' => '-'
-                ]);
+                $sertifikat = DB::transaction(function() use ($pendaftaran, $certService, $user, $jpVal) {
+                    $existing = \App\Models\Sertifikat::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->lockForUpdate()->first();
+                    if ($existing) {
+                        return $existing;
+                    }
+
+                    $nomor = $certService->generateNomorSertifikat(now());
+                    $verificationCode = $certService->generateVerificationCode();
+
+                    return \App\Models\Sertifikat::create([
+                        'pendaftaran_id' => $pendaftaran->pendaftaran_id,
+                        'nomor_sertifikat' => $nomor,
+                        'verification_code' => $verificationCode,
+                        'nama_lengkap_snapshot' => $user->nama_lengkap ?? 'Peserta',
+                        'nip_snapshot' => $user->nip ?? '-',
+                        'unit_kerja_snapshot' => $user->unit_kerja ?? 'Pemerintah Kabupaten Buleleng',
+                        'jp_snapshot' => $jpVal,
+                        'tanggal_terbit' => $pendaftaran->diselesaikan_pada ?? now(),
+                        'tautan_berkas' => '-'
+                    ]);
+                });
                 $sertifikat->setRelation('pendaftaran', $pendaftaran);
             }
 

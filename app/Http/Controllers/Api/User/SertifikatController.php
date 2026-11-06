@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use App\Models\Sertifikat;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class SertifikatController extends Controller
 {
@@ -164,20 +165,30 @@ class SertifikatController extends Controller
             $jpDet = $pembelajaran?->pembelajaranJp ? $pembelajaran->pembelajaranJp->first() : null;
             $jplVal = $jpDet && $jpDet->jp_final ? (float)$jpDet->jp_final : 0;
 
-            $sertifikat = Sertifikat::firstOrCreate([
-                'pendaftaran_id' => $pendaftaran->pendaftaran_id
-            ], [
-                'nomor_sertifikat' => $certService->generateNomorSertifikat(now()),
-                'verification_code' => $certService->generateVerificationCode(),
-                'nama_lengkap_snapshot' => $user->nama_lengkap ?? 'Peserta',
-                'nip_snapshot' => $user->nip ?? '-',
-                'unit_kerja_snapshot' => $user->unit_kerja ?? 'Pemerintah Kabupaten Buleleng',
-                'jp_snapshot' => $jplVal,
-                'tanggal_terbit' => now(),
-                'status_tte' => Sertifikat::STATUS_DRAFT_READY,
-                'tersedia_untuk_peserta_pada' => $isKpk ? now()->addDays(3) : now(),
-                'tautan_berkas' => '-'
-            ]);
+            // Gunakan transaksi database untuk mencegah race condition jika user klik ganda
+            $sertifikat = DB::transaction(function() use ($pendaftaran, $certService, $user, $jplVal, $isKpk) {
+                $existing = Sertifikat::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->lockForUpdate()->first();
+                if ($existing) {
+                    return $existing;
+                }
+
+                $nomor = $certService->generateNomorSertifikat(now());
+                $verificationCode = $certService->generateVerificationCode();
+
+                return Sertifikat::create([
+                    'pendaftaran_id' => $pendaftaran->pendaftaran_id,
+                    'nomor_sertifikat' => $nomor,
+                    'verification_code' => $verificationCode,
+                    'nama_lengkap_snapshot' => $user->nama_lengkap ?? 'Peserta',
+                    'nip_snapshot' => $user->nip ?? '-',
+                    'unit_kerja_snapshot' => $user->unit_kerja ?? 'Pemerintah Kabupaten Buleleng',
+                    'jp_snapshot' => $jplVal,
+                    'tanggal_terbit' => now(),
+                    'status_tte' => Sertifikat::STATUS_DRAFT_READY,
+                    'tersedia_untuk_peserta_pada' => $isKpk ? now()->addDays(3) : now(),
+                    'tautan_berkas' => '-'
+                ]);
+            });
         }
 
         // Gatekeeper Cooldown & Akses Peserta (TTE B-Sign)

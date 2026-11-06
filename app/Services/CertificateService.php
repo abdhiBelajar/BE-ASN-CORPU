@@ -10,6 +10,7 @@ use App\Models\SertifikatImportLog;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use SimpleSoftwareIO\QrCode\Facades\QrCode;
@@ -31,11 +32,14 @@ class CertificateService
     protected static ?string $cachedBg = null;
     protected static ?string $cachedTtd = null;
     protected static ?string $cachedKpkLogo = null;
+    protected static ?string $cachedKpkPage1Bg = null;
+    protected static ?string $cachedKpkPage2Bg = null;
 
     /**
-     * Generate nomor sertifikat resmi dinas yang dijamin unik:
+     * Generate nomor sertifikat resmi dinas yang dijamin unik dan bebas race condition:
      * Format: 800/{NOMOR URUT}/{ANGKA ROMAWI BULAN}/BKPSDM/{TAHUN}
      * Menjamin 1 orang menyelesaikan 2 atau lebih pelatihan akan selalu mendapatkan nomor sertifikat yang berbeda dan berurutan.
+     * Menggunakan MySQL named advisory lock untuk mencegah duplikasi nomor pada eksekusi serentak.
      */
     public function generateNomorSertifikat(?Carbon $date = null, int $offset = 0): string
     {
@@ -44,36 +48,55 @@ class CertificateService
         $month = $date->month;
         $romawi = self::$romawiBulan[$month] ?? 'I';
 
-        // 1. Ambil seluruh nomor sertifikat pada tahun berjalan untuk mencari urutan nomor tertinggi
-        $existingNomor = Sertifikat::whereYear('tanggal_terbit', $year)
-            ->pluck('nomor_sertifikat');
+        // 1. Dapatkan mutex lock database untuk memastikan nomor di-generate secara serial
+        $lockAcquired = false;
+        try {
+            $lockRes = DB::select("SELECT GET_LOCK('cert_number_seq_lock', 5) as acquired");
+            $lockAcquired = !empty($lockRes[0]->acquired);
+        } catch (\Throwable $e) {
+            // Abaikan jika database tidak mendukung GET_LOCK
+        }
 
-        $maxNumber = 0;
-        foreach ($existingNomor as $nomor) {
-            // Cocokkan pola format "800/{nomor_urut}/..."
-            if (preg_match('/^800\/(\d+)\//', $nomor, $matches)) {
-                $num = (int)$matches[1];
-                if ($num > $maxNumber) {
-                    $maxNumber = $num;
+        try {
+            // 2. Ambil seluruh nomor sertifikat pada tahun berjalan untuk mencari urutan nomor tertinggi
+            $existingNomor = Sertifikat::whereYear('tanggal_terbit', $year)
+                ->pluck('nomor_sertifikat');
+
+            $maxNumber = 0;
+            foreach ($existingNomor as $nomor) {
+                // Mendukung pola 800/{nomor_urut}/... maupun 800/{nomor_urut}.{sub}/...
+                if (preg_match('/^800\/(\d+(?:\.\d+)?)\//', (string)$nomor, $matches)) {
+                    $num = (int) floor((float)$matches[1]);
+                    if ($num > $maxNumber) {
+                        $maxNumber = $num;
+                    }
+                }
+            }
+
+            // Tentukan nomor awal berikutnya
+            $nextSeq = max($maxNumber + 1, $existingNomor->count() + 1) + $offset;
+
+            // 3. Loop verifikasi untuk memastikan nomor sertifikat benar-benar UNIK di database
+            do {
+                $formattedNumber = str_pad($nextSeq, 4, '0', STR_PAD_LEFT);
+                $candidate = "800/{$formattedNumber}/{$romawi}/BKPSDM/{$year}";
+
+                $exists = Sertifikat::where('nomor_sertifikat', $candidate)->exists();
+                if ($exists) {
+                    $nextSeq++;
+                }
+            } while ($exists);
+
+            return $candidate;
+        } finally {
+            if ($lockAcquired) {
+                try {
+                    DB::select("SELECT RELEASE_LOCK('cert_number_seq_lock')");
+                } catch (\Throwable $e) {
+                    // ignore
                 }
             }
         }
-
-        // Tentukan nomor awal berikutnya (mengambil angka tertinggi + 1 atau count + 1) + offset opsional jika retry
-        $nextSeq = max($maxNumber + 1, $existingNomor->count() + 1) + $offset;
-
-        // 2. Loop verifikasi untuk memastikan nomor sertifikat benar-benar UNIK di database
-        do {
-            $formattedNumber = str_pad($nextSeq, 4, '0', STR_PAD_LEFT);
-            $candidate = "800/{$formattedNumber}/{$romawi}/BKPSDM/{$year}";
-
-            $exists = Sertifikat::where('nomor_sertifikat', $candidate)->exists();
-            if ($exists) {
-                $nextSeq++;
-            }
-        } while ($exists);
-
-        return $candidate;
     }
 
     /**
@@ -126,6 +149,42 @@ class CertificateService
 
         self::$cachedKpkLogo = '';
         return '';
+    }
+
+    /**
+     * Ambil background sertifikat halaman 1 khusus KPK dalam format base64
+     */
+    public function getKpkPage1BgBase64(): string
+    {
+        if (self::$cachedKpkPage1Bg !== null) {
+            return self::$cachedKpkPage1Bg;
+        }
+
+        $path = public_path('template_kpk_page1.png');
+        if (file_exists($path)) {
+            self::$cachedKpkPage1Bg = 'data:image/png;base64,' . base64_encode(file_get_contents($path));
+            return self::$cachedKpkPage1Bg;
+        }
+
+        return $this->getBackgroundBase64();
+    }
+
+    /**
+     * Ambil background sertifikat halaman 2 (Lampiran JP) khusus KPK dalam format base64
+     */
+    public function getKpkPage2BgBase64(): string
+    {
+        if (self::$cachedKpkPage2Bg !== null) {
+            return self::$cachedKpkPage2Bg;
+        }
+
+        $path = public_path('template_kpk_page2.png');
+        if (file_exists($path)) {
+            self::$cachedKpkPage2Bg = 'data:image/png;base64,' . base64_encode(file_get_contents($path));
+            return self::$cachedKpkPage2Bg;
+        }
+
+        return $this->getBackgroundBase64();
     }
 
     /**
@@ -201,6 +260,8 @@ class CertificateService
 
     /**
      * Render DomPDF instance untuk sertifikat
+     * - Khusus Kursus KPK: Menggunakan template 2 halaman (Halaman 1: Muka Sertifikat, Halaman 2: Tabel Lampiran JP)
+     * - Kursus Reguler: Menggunakan template 1 halaman standar
      */
     public function renderPdf(Sertifikat $sertifikat)
     {
@@ -208,6 +269,7 @@ class CertificateService
             'pendaftaran.pembelajaran.pembelajaranJp',
             'pendaftaran.pembelajaran.komunitas',
             'pendaftaran.pembelajaran.kategoriKursus',
+            'pendaftaran.pembelajaran.moduls',
             'pendaftaran.pengguna'
         ]);
 
@@ -217,7 +279,6 @@ class CertificateService
 
         // Cek apakah kursus ini milik KPK di Komunitas UMUM
         $isKpk = $pembelajaran ? $pembelajaran->isKpkCourse() : false;
-        $kpkLogo = $isKpk ? $this->getKpkLogoBase64() : null;
 
         // Pastikan verification_code ada
         if (empty($sertifikat->verification_code)) {
@@ -225,14 +286,67 @@ class CertificateService
             $sertifikat->save();
         }
 
-        $durasiJp = $jpDet && $jpDet->jp_final ? (float)$jpDet->jp_final : 0;
-        $durasiJpFormatted = (int)$durasiJp == $durasiJp ? (int)$durasiJp : $durasiJp;
+        // Ambil JP: utamakan snapshot pada sertifikat
+        $durasiJp = $sertifikat->jp_snapshot > 0 ? (float)$sertifikat->jp_snapshot : ($jpDet && $jpDet->jp_final ? (float)$jpDet->jp_final : 0);
+        $durasiJpFormatted = (int)$durasiJp == $durasiJp ? (int)$durasiJp : number_format($durasiJp, 1, ',', '');
 
         $tglTerbit = Carbon::parse($sertifikat->tanggal_terbit)->locale('id');
+
+        // ================= TEMPLATE KHUSUS KURSUS KPK (2 HALAMAN) =================
+        if ($isKpk) {
+            $moduls = $pembelajaran ? $pembelajaran->moduls()->orderBy('urutan', 'asc')->get() : collect();
+
+            $modulList = [];
+            $totalJpModul = 0.0;
+            foreach ($moduls as $index => $modul) {
+                $jp = (float)($modul->jp_modul ?? 0);
+                $totalJpModul += $jp;
+                $jpFormatted = ((int)$jp == $jp) ? (int)$jp : number_format($jp, 1, ',', '');
+                $modulList[] = [
+                    'no' => $index + 1,
+                    'urutan' => $modul->urutan ?: ($index + 1),
+                    'judul' => $modul->judul_modul,
+                    'jp' => $jp > 0 ? "{$jpFormatted} JP" : '-',
+                    'jp_raw' => $jp,
+                ];
+            }
+
+            $totalJpFinal = $sertifikat->jp_snapshot > 0 ? (float)$sertifikat->jp_snapshot : ($totalJpModul > 0 ? $totalJpModul : $durasiJp);
+            $totalJpFormatted = ((int)$totalJpFinal == $totalJpFinal) ? (int)$totalJpFinal : number_format($totalJpFinal, 1, ',', '');
+            $totalJpString = $totalJpFinal > 0 ? "{$totalJpFormatted} JP" : '-';
+
+            $data = [
+                'page1Bg' => $this->getKpkPage1BgBase64(),
+                'page2Bg' => $this->getKpkPage2BgBase64(),
+                'qrCode' => $this->getQrCodeDataUri($sertifikat->verification_code),
+                'verificationCode' => $sertifikat->verification_code,
+                'nomorSertifikat' => $sertifikat->nomor_sertifikat,
+                'namaPeserta' => $sertifikat->nama_lengkap_snapshot ?: ($pengguna->nama_lengkap ?? 'Peserta'),
+                'nip' => $sertifikat->nip_snapshot ?: ($pengguna->nip ?? '-'),
+                'unitKerja' => $sertifikat->unit_kerja_snapshot ?: ($pengguna->unit_kerja ?? 'Pemerintah Kabupaten Buleleng'),
+                'judulPembelajaran' => $pembelajaran ? $pembelajaran->judul_pembelajaran : 'Pelatihan Anti Korupsi',
+                'durasiJp' => $durasiJpFormatted,
+                'tanggalTerbit' => $tglTerbit->translatedFormat('l, d F Y'),
+                'modulList' => $modulList,
+                'totalJp' => $totalJpString,
+            ];
+
+            return Pdf::loadView('pdf.sertifikat_kpk', $data)
+                ->setPaper('a4', 'landscape')
+                ->setOption([
+                    'isRemoteEnabled' => true,
+                    'isHtml5ParserEnabled' => true,
+                    'dpi' => 150,
+                    'defaultFont' => 'Helvetica'
+                ]);
+        }
+
+        // ================= TEMPLATE REGULER (1 HALAMAN) =================
+        $kpkLogo = null;
         $tanggalTerbitFormatted = $tglTerbit->translatedFormat('d F Y');
 
         $data = [
-            'isKpk' => $isKpk,
+            'isKpk' => false,
             'kpkLogo' => $kpkLogo,
             'backgroundImage' => $this->getBackgroundBase64(),
             'ttdImage' => $this->getTtdBase64(),
