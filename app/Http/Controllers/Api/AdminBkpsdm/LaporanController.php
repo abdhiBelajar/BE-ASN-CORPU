@@ -421,9 +421,11 @@ class LaporanController extends Controller
 
         $pendaftarans = $query->latest('diselesaikan_pada')->get()->filter(function ($p) {
             return $p->pembelajaran && $p->pembelajaran->isKpkCourse();
-        });
+        })->values();
 
-        if ($pendaftarans->isEmpty()) {
+        $totalRecords = $pendaftarans->count();
+
+        if ($totalRecords === 0) {
             $message = $scope !== 'all'
                 ? 'Seluruh sertifikat peserta pada kursus KPK yang dipilih telah memiliki tanda tangan elektronik (TTE) resmi B-Sign. Tidak ada berkas baru yang perlu diekspor untuk pengajuan TTE.'
                 : 'Tidak ditemukan peserta lulus dengan sertifikat pada kursus KPK yang dipilih.';
@@ -435,9 +437,28 @@ class LaporanController extends Controller
             ], 422);
         }
 
+        // Rule Pembagian Batch Ekspor: per 10 sertifikat agar ekspor ringan di server & praktis untuk antrean B-Sign
+        $batchSize = max(1, min(100, (int)$request->input('batch_size', 10)));
+        $totalBatches = (int)ceil($totalRecords / $batchSize);
+        $batchParam = $request->input('batch_number', 1);
+
+        $isAll = ($batchParam === 'all');
+        $batchNumber = 1;
+
+        if (!$isAll) {
+            $batchNumber = max(1, min($totalBatches, (int)$batchParam));
+            $offset = ($batchNumber - 1) * $batchSize;
+            $pendaftarans = $pendaftarans->slice($offset, $batchSize)->values();
+        }
+
         $certService = app(\App\Services\CertificateService::class);
         $courseSlug = $pembelajaranId && $pembelajaranId !== 'all' ? 'Kursus_' . $pembelajaranId : 'Semua_Kursus';
-        $zipFileName = 'Sertifikat_KPK_' . $courseSlug . '_' . date('Ymd_His') . '.zip';
+        
+        if ($isAll || $totalBatches <= 1) {
+            $zipFileName = 'Sertifikat_KPK_' . $courseSlug . '_' . date('Ymd_His') . '.zip';
+        } else {
+            $zipFileName = 'Sertifikat_KPK_' . $courseSlug . '_Batch_' . $batchNumber . '_dari_' . $totalBatches . '_' . date('Ymd_His') . '.zip';
+        }
         $zipPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . $zipFileName;
 
         if (!class_exists(\ZipArchive::class)) {
@@ -537,6 +558,10 @@ class LaporanController extends Controller
         return response()->download($zipPath, $zipFileName, [
             'Content-Type' => 'application/zip',
             'X-Total-Exported' => $totalExported,
+            'X-Batch-Number' => $isAll ? 'all' : $batchNumber,
+            'X-Total-Batches' => $totalBatches,
+            'X-Total-Records' => $totalRecords,
+            'Access-Control-Expose-Headers' => 'Content-Disposition, X-Total-Exported, X-Batch-Number, X-Total-Batches, X-Total-Records',
         ])->deleteFileAfterSend(true);
     }
 

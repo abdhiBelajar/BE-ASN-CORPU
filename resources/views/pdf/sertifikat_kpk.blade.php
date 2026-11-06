@@ -138,7 +138,7 @@
         /* ================= HALAMAN 2 (LAMPIRAN JP) ================= */
         .lampiran-header {
             position: absolute;
-            top: 32mm;
+            top: 31mm;
             left: 35mm;
             width: 227mm;
             text-align: center;
@@ -150,16 +150,17 @@
             margin: 0;
             padding: 0;
             line-height: 1.2;
+            letter-spacing: 0.5px;
         }
         .lampiran-subtitle {
-            font-size: 12pt;
+            font-size: 11.5pt;
             color: #374151;
-            margin-top: 2mm;
+            margin-top: 2.5mm;
             margin-bottom: 0;
         }
         .table-container {
             position: absolute;
-            top: 58mm;
+            top: 54mm;
             left: 45mm;
             width: 207mm;
         }
@@ -172,46 +173,47 @@
         .jp-table th {
             background-color: #8B0000;
             color: #FFFFFF;
-            font-size: 11pt;
+            font-size: 9.5pt;
             font-weight: bold;
             text-transform: uppercase;
-            letter-spacing: 1px;
-            padding: 3.5mm 3mm;
+            letter-spacing: 0.8px;
+            padding: 2.8mm 2.5mm;
             border: 1px solid #7F1D1D;
             text-align: center;
         }
         .jp-table td {
-            font-size: 10.5pt;
-            padding: 3mm 4mm;
+            font-size: 8.5pt;
+            padding: 2.2mm 3.5mm;
             border: 1px solid #D1D5DB;
             color: #111827;
+            line-height: 1.25;
         }
         .col-no {
-            width: 12%;
+            width: 7%;
             text-align: center;
             font-weight: bold;
         }
         .col-materi {
-            width: 63%;
+            width: 77%;
             text-align: left;
             font-weight: bold;
         }
         .col-jp {
-            width: 25%;
+            width: 16%;
             text-align: center;
             font-weight: bold;
         }
         .total-row td {
             background-color: #FDE68A;
             color: #000000;
-            font-size: 11pt;
+            font-size: 9.5pt;
             font-weight: bold;
             border-top: 1.5px solid #8B0000;
-            padding: 3.5mm 4mm;
+            padding: 2.5mm 3.5mm;
         }
         .total-row .total-title {
             text-align: center;
-            letter-spacing: 1.5px;
+            letter-spacing: 1.2px;
         }
         .total-row .total-value {
             text-align: center;
@@ -220,23 +222,23 @@
         /* QR Code di Halaman 2 (Kiri Bawah) */
         .qr-section-p2 {
             position: absolute;
-            left: 46.5mm;
-            top: 147mm;
-            width: 32mm;
+            left: 46mm;
+            top: 151mm;
+            width: 30mm;
             text-align: center;
             z-index: 15;
         }
         .qr-image-p2 {
-            width: 26mm;
-            height: 26mm;
+            width: 23mm;
+            height: 23mm;
             display: block;
             margin: 0 auto;
         }
         .qr-label-p2 {
-            font-size: 8.5pt;
+            font-size: 7.5pt;
             font-weight: bold;
             color: #1F2937;
-            margin-top: 1.5mm;
+            margin-top: 1.2mm;
             text-align: center;
             letter-spacing: 0.3px;
         }
