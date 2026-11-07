@@ -566,18 +566,20 @@ class LaporanController extends Controller
     }
 
     /**
-     * Mendapatkan daftar kursus untuk seleksi target impor sertifikat TTE
+     * Mendapatkan daftar kursus untuk seleksi target impor sertifikat TTE (Khusus Pelatihan KPK)
      */
     public function listCoursesForImport()
     {
         $courses = \App\Models\Pembelajaran::with(['kategoriKursus', 'komunitas'])
             ->get()
+            ->filter(fn($c) => $c->isKpkCourse())
+            ->values()
             ->map(function ($c) {
                 return [
                     'pembelajaran_id' => $c->pembelajaran_id,
                     'judul_pembelajaran' => $c->judul_pembelajaran,
                     'nama_komunitas' => $c->komunitas?->nama_komunitas ?? 'BKPSDM',
-                    'is_kpk' => $c->isKpkCourse(),
+                    'is_kpk' => true,
                     'total_lulus' => \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $c->pembelajaran_id)
                         ->whereIn('status_pendaftaran', ['lulus', 'selesai'])
                         ->count(),
