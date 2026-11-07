@@ -16,7 +16,7 @@ class LaporanController extends Controller
         $hasCourseFilter = $request->filled('pembelajaran_id') || $request->filled('komunitas_id') || $request->filled('status_sertifikat');
 
         $pendaftaranQuery = \App\Models\PendaftaranPembelajaran::with([
-            'pengguna',
+            'pengguna.komunitas',
             'pembelajaran.komunitas',
             'pembelajaran.kategoriKursus',
             'sertifikat',
@@ -71,7 +71,11 @@ class LaporanController extends Controller
                 'unit_kerja' => $p->pengguna?->unit_kerja ?? '-',
                 'rumpun_jabatan' => $p->pengguna?->rumpun_jabatan ?? '-',
                 'judul_pembelajaran' => $p->pembelajaran?->judul_pembelajaran ?? '-',
-                'nama_komunitas' => $p->pembelajaran?->komunitas?->nama_komunitas ?? 'BKPSDM',
+                'nama_komunitas' => ($p->pembelajaran?->komunitas?->nama_komunitas && $p->pembelajaran->komunitas->nama_komunitas !== 'BKPSDM')
+                    ? $p->pembelajaran->komunitas->nama_komunitas
+                    : (($p->pengguna?->komunitas?->first()?->nama_komunitas && $p->pengguna->komunitas->first()->nama_komunitas !== 'BKPSDM')
+                        ? $p->pengguna->komunitas->first()->nama_komunitas
+                        : '-'),
                 'jenis_pelatihan' => $p->pembelajaran?->kategori ?? 'Pengembangan Kompetensi',
                 'progres' => (float) ($p->persentase_progres ?? 0),
                 'status_pendaftaran' => $p->status_pendaftaran,
@@ -102,7 +106,7 @@ class LaporanController extends Controller
         // If no course/community filter is specified, also append participants with no enrollments
         if (!$hasCourseFilter) {
             $registeredUserIds = $pendaftarans->pluck('pengguna_id')->unique()->toArray();
-            $unregisteredQuery = \App\Models\Pengguna::where('peran', 'peserta')
+            $unregisteredQuery = \App\Models\Pengguna::with(['komunitas'])->where('peran', 'peserta')
                 ->whereNotIn('pengguna_id', $registeredUserIds);
 
             if ($request->filled('search')) {
@@ -115,6 +119,11 @@ class LaporanController extends Controller
 
             $unregistered = $unregisteredQuery->latest('pengguna_id')->get();
             foreach ($unregistered as $u) {
+                $komunitasUser = $u->komunitas?->first();
+                $namaKomunitas = ($komunitasUser?->nama_komunitas && $komunitasUser->nama_komunitas !== 'BKPSDM')
+                    ? $komunitasUser->nama_komunitas
+                    : '-';
+
                 $items->push([
                     'pendaftaran_id' => null,
                     'pengguna_id' => $u->pengguna_id,
@@ -125,7 +134,7 @@ class LaporanController extends Controller
                     'unit_kerja' => $u->unit_kerja ?? '-',
                     'rumpun_jabatan' => $u->rumpun_jabatan ?? '-',
                     'judul_pembelajaran' => 'Belum terdaftar',
-                    'nama_komunitas' => 'BKPSDM',
+                    'nama_komunitas' => $namaKomunitas,
                     'jenis_pelatihan' => '-',
                     'progres' => 0,
                     'status_pendaftaran' => 'Belum Mulai',
@@ -306,7 +315,7 @@ class LaporanController extends Controller
                     'pembelajaran_id' => $u->pendaftaran?->pembelajaran?->pembelajaran_id,
                     'judul_pembelajaran' => $u->pendaftaran?->pembelajaran?->judul_pembelajaran ?? '-',
                     'kategori' => $u->pendaftaran?->pembelajaran?->kategori ?? '-',
-                    'nama_komunitas' => $u->pendaftaran?->pembelajaran?->komunitas?->nama_komunitas ?? 'BKPSDM',
+                    'nama_komunitas' => $u->pendaftaran?->pembelajaran?->komunitas?->nama_komunitas ?? '-',
                 ]
             ];
         });
@@ -360,7 +369,7 @@ class LaporanController extends Controller
                 return [
                     'pembelajaran_id' => $c->pembelajaran_id,
                     'judul_pembelajaran' => $c->judul_pembelajaran,
-                    'nama_komunitas' => $c->komunitas?->nama_komunitas ?? 'BKPSDM',
+                    'nama_komunitas' => $c->komunitas?->nama_komunitas ?? '-',
                     'kategori' => $c->kategori,
                     'total_lulus' => $totalLulus,
                     'total_sertifikat' => $totalSertifikat,
@@ -520,6 +529,19 @@ class LaporanController extends Controller
 
             // Utamakan membaca langsung berkas draft/signed yang sudah siap di disk private
             $diskPath = $certService->getCertificateStoragePath($sertifikat);
+
+            // Proteksi kompresi: Jika berkas draft belum siap atau masih berukuran lama (> 1.2 MB), regenerate otomatis
+            if ($sertifikat->status_tte !== \App\Models\Sertifikat::STATUS_SIGNED) {
+                if (!$diskPath || !file_exists($diskPath) || filesize($diskPath) > 1200000) {
+                    try {
+                        $certService->generateAndStoreDraftPdf($sertifikat);
+                        $diskPath = $certService->getCertificateStoragePath($sertifikat);
+                    } catch (\Throwable $e) {
+                        // Fallback render on-the-fly di bawah
+                    }
+                }
+            }
+
             if ($diskPath && file_exists($diskPath)) {
                 $zip->addFile($diskPath, $filename);
             } else {
@@ -578,7 +600,7 @@ class LaporanController extends Controller
                 return [
                     'pembelajaran_id' => $c->pembelajaran_id,
                     'judul_pembelajaran' => $c->judul_pembelajaran,
-                    'nama_komunitas' => $c->komunitas?->nama_komunitas ?? 'BKPSDM',
+                    'nama_komunitas' => $c->komunitas?->nama_komunitas ?? '-',
                     'is_kpk' => true,
                     'total_lulus' => \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $c->pembelajaran_id)
                         ->whereIn('status_pendaftaran', ['lulus', 'selesai'])

@@ -160,9 +160,15 @@ class CertificateService
             return self::$cachedKpkPage1Bg;
         }
 
-        $path = public_path('template_kpk_page1.png');
+        // Prioritaskan file JPEG yang sudah dikompresi efisien
+        $path = public_path('template_kpk_page1.jpg');
+        if (!file_exists($path)) {
+            $path = public_path('template_kpk_page1.png');
+        }
+
         if (file_exists($path)) {
-            self::$cachedKpkPage1Bg = 'data:image/png;base64,' . base64_encode(file_get_contents($path));
+            $mime = str_ends_with($path, '.png') ? 'image/png' : 'image/jpeg';
+            self::$cachedKpkPage1Bg = "data:{$mime};base64," . base64_encode(file_get_contents($path));
             return self::$cachedKpkPage1Bg;
         }
 
@@ -178,9 +184,15 @@ class CertificateService
             return self::$cachedKpkPage2Bg;
         }
 
-        $path = public_path('template_kpk_page2.png');
+        // Prioritaskan file JPEG yang sudah dikompresi efisien
+        $path = public_path('template_kpk_page2.jpg');
+        if (!file_exists($path)) {
+            $path = public_path('template_kpk_page2.png');
+        }
+
         if (file_exists($path)) {
-            self::$cachedKpkPage2Bg = 'data:image/png;base64,' . base64_encode(file_get_contents($path));
+            $mime = str_ends_with($path, '.png') ? 'image/png' : 'image/jpeg';
+            self::$cachedKpkPage2Bg = "data:{$mime};base64," . base64_encode(file_get_contents($path));
             return self::$cachedKpkPage2Bg;
         }
 
@@ -196,13 +208,18 @@ class CertificateService
             return self::$cachedBg;
         }
 
-        $path = public_path('template_sertifikat_pristine_bg.png');
+        // Prioritaskan file JPEG yang sudah dikompresi efisien
+        $path = public_path('template_sertifikat_bg.jpg');
+        if (!file_exists($path)) {
+            $path = public_path('template_sertifikat_pristine_bg.png');
+        }
         if (!file_exists($path)) {
             $path = public_path('template_sertifikat_clean.png');
         }
 
         if (file_exists($path)) {
-            self::$cachedBg = 'data:image/png;base64,' . base64_encode(file_get_contents($path));
+            $mime = str_ends_with($path, '.png') ? 'image/png' : 'image/jpeg';
+            self::$cachedBg = "data:{$mime};base64," . base64_encode(file_get_contents($path));
             return self::$cachedBg;
         }
 

@@ -234,6 +234,16 @@ class SertifikatController extends Controller
         // Jika file sudah pre-generated di private disk (draft atau signed TTE), unduh langsung dari disk
         $diskPath = $certService->getCertificateStoragePath($sertifikat);
         if ($diskPath && file_exists($diskPath)) {
+            // Jika file draft belum terkompresi (> 1.2 MB) dan belum signed, regenerate otomatis
+            if ($sertifikat->status_tte !== \App\Models\Sertifikat::STATUS_SIGNED && filesize($diskPath) > 1200000) {
+                try {
+                    $certService->generateAndStoreDraftPdf($sertifikat);
+                    $diskPath = $certService->getCertificateStoragePath($sertifikat);
+                } catch (\Throwable $e) {
+                    // Gunakan file yang ada jika terjadi kendala render
+                }
+            }
+
             return response()->download($diskPath, $filename, [
                 'Content-Type' => 'application/pdf',
             ]);
