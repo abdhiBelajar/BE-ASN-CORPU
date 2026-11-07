@@ -22,8 +22,8 @@ class KpkCertificateCooldown
             return [
                 'is_kpk' => false,
                 'cooldown' => false,
-                'status_tte' => $sertifikat?->status_tte ?? Sertifikat::STATUS_SIGNED,
-                'is_signed' => true,
+                'status_tte' => null,
+                'is_signed' => false,
                 'is_accessible' => true,
                 'selesai_pada' => null,
                 'tersedia_pada' => null,
