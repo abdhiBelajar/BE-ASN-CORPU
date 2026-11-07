@@ -219,22 +219,22 @@
             text-align: center;
         }
 
-        /* QR Code di Halaman 2 (Kiri Bawah) */
-        .qr-section-p2 {
+        /* QR Code di Halaman 1 (Kiri Bawah, Sejajar TTE) */
+        .qr-section-p1 {
             position: absolute;
             left: 46mm;
-            top: 151mm;
+            top: 153.5mm;
             width: 30mm;
             text-align: center;
             z-index: 15;
         }
-        .qr-image-p2 {
-            width: 23mm;
-            height: 23mm;
+        .qr-image-p1 {
+            width: 24mm;
+            height: 24mm;
             display: block;
             margin: 0 auto;
         }
-        .qr-label-p2 {
+        .qr-label-p1 {
             font-size: 7.5pt;
             font-weight: bold;
             color: #1F2937;
@@ -274,6 +274,13 @@
 
                 <div class="issue-date">{{ $tanggalTerbit }}</div>
             </div>
+
+            @if (!empty($qrCode))
+                <div class="qr-section-p1">
+                    <img src="{{ $qrCode }}" class="qr-image-p1" alt="QR Validasi">
+                    <div class="qr-label-p1">Validasi Sertifikat</div>
+                </div>
+            @endif
         </div>
     </div>
 
@@ -326,13 +333,6 @@
                     </tfoot>
                 </table>
             </div>
-
-            @if (!empty($qrCode))
-                <div class="qr-section-p2">
-                    <img src="{{ $qrCode }}" class="qr-image-p2" alt="QR Validasi">
-                    <div class="qr-label-p2">Validasi Sertifikat</div>
-                </div>
-            @endif
         </div>
     </div>
 </body>
