@@ -525,8 +525,9 @@ class CertificateService
                             continue;
                         }
 
-                        // Cegah Zip Slip
+                        // Cegah Zip Slip & sanitasi karakter tersembunyi
                         $baseName = basename($entryName);
+                        $baseName = trim(str_replace(["\r", "\n", '"', "'", "\xEF\xBB\xBF"], '', $baseName));
                         if (empty($baseName)) {
                             continue;
                         }
@@ -545,8 +546,9 @@ class CertificateService
                     }
                     $zip->close();
                 } elseif ($ext === 'pdf') {
+                    $cleanPdfName = trim(str_replace(["\r", "\n", '"', "'", "\xEF\xBB\xBF"], '', $inputFiles->getClientOriginalName()));
                     $fileList[] = [
-                        'filename' => $inputFiles->getClientOriginalName(),
+                        'filename' => $cleanPdfName,
                         'path' => $inputFiles->getRealPath()
                     ];
                 }
@@ -554,8 +556,9 @@ class CertificateService
                 $originalArchiveName = count($inputFiles) . '_berkas_pdf';
                 foreach ($inputFiles as $file) {
                     if ($file instanceof UploadedFile) {
+                        $cleanMultiName = trim(str_replace(["\r", "\n", '"', "'", "\xEF\xBB\xBF"], '', $file->getClientOriginalName()));
                         $fileList[] = [
-                            'filename' => $file->getClientOriginalName(),
+                            'filename' => $cleanMultiName,
                             'path' => $file->getRealPath()
                         ];
                     }
@@ -574,21 +577,29 @@ class CertificateService
             $jpVal = $jpDet && $jpDet->jp_final ? (float)$jpDet->jp_final : 0;
 
             foreach ($fileList as $item) {
-                $filename = $item['filename'];
+                $rawFilename = $item['filename'];
                 $filePath = $item['path'];
 
-                // Regex Parsing NIP: [NIP]_signed.pdf atau [NIP].pdf
-                if (!preg_match('/^(?<nip>\d{8,20})(?:_signed(?:_signed)?)?\.pdf$/i', $filename, $matches)) {
+                // Sanitasi nama berkas: hilangkan spasi, \r, \n, tanda petik, dan UTF-8 BOM
+                $filename = trim(str_replace(["\r", "\n", '"', "'", "\xEF\xBB\xBF"], '', basename($rawFilename)));
+
+                // Regex Parsing NIP: [NIP]_signed.pdf atau [NIP].pdf (mendukung fallback word boundary dan batch suffix)
+                $nip = null;
+                if (preg_match('/^(?<nip>\d{8,20})(?:_signed(?:_signed)?)?\.pdf$/i', $filename, $matches)) {
+                    $nip = $matches['nip'];
+                } elseif (preg_match('/\b(?<nip>\d{8,20})\b/', $filename, $matches) && preg_match('/\.pdf$/i', $filename)) {
+                    $nip = $matches['nip'];
+                }
+
+                if (!$nip) {
                     $failures[] = [
-                        'filename' => $filename,
+                        'filename' => $rawFilename,
                         'extracted_nip' => null,
                         'error_code' => 'INVALID_FILENAME_FORMAT',
                         'reason' => 'Format nama berkas tidak sesuai standar [NIP]_signed.pdf atau [NIP].pdf.'
                     ];
                     continue;
                 }
-
-                $nip = $matches['nip'];
 
                 // Cek duplikasi file dalam 1 sesi upload
                 if (isset($processedNips[$nip])) {
@@ -792,6 +803,9 @@ class CertificateService
                 'status' => $totalGagal === 0 ? 'success' : ($totalBerhasil > 0 ? 'completed_with_warnings' : 'failed'),
                 'import_id' => $log->import_id,
                 'message' => "Proses impor selesai: {$totalBerhasil} berkas berhasil diproses, {$totalGagal} gagal.",
+                'total_files' => $totalProcessed,
+                'success_count' => $totalBerhasil,
+                'failed_count' => $totalGagal,
                 'summary' => $summary,
                 'successes' => $successes,
                 'failures' => $failures,
