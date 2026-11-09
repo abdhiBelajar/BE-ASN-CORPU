@@ -64,6 +64,7 @@ class LaporanController extends Controller
             return [
                 'pendaftaran_id' => $p->pendaftaran_id,
                 'pengguna_id' => $p->pengguna_id,
+                'pembelajaran_id' => $p->pembelajaran_id,
                 'nama_lengkap' => $p->pengguna?->nama_lengkap ?? '-',
                 'nip' => $p->pengguna?->nip ?? '-',
                 'jabatan' => $p->pengguna?->jabatan ?? '-',
@@ -85,12 +86,14 @@ class LaporanController extends Controller
                 'has_sertifikat' => !is_null($p->sertifikat),
                 'sertifikat' => $p->sertifikat ? [
                     'sertifikat_id' => $p->sertifikat->sertifikat_id,
+                    'pembelajaran_id' => $p->pembelajaran_id,
+                    'pendaftaran_id' => $p->pendaftaran_id,
                     'nomor_sertifikat' => $p->sertifikat->nomor_sertifikat,
                     'status_tte' => $p->sertifikat->status_tte ?? 'draft_ready',
                     'signed_file_path' => $p->sertifikat->signed_file_path,
                     'file_sertifikat_path' => $p->sertifikat->file_sertifikat_path,
                     'diterbitkan_pada' => $p->sertifikat->diterbitkan_pada,
-                    'download_url' => url('/api/admin-bkpsdm/sertifikat/' . $p->sertifikat->sertifikat_id . '/download'),
+                    'download_url' => url('/api/admin-bkpsdm/sertifikat/' . $p->sertifikat->sertifikat_id . '/download?pembelajaran_id=' . $p->pembelajaran_id),
                 ] : null,
                 'ulasan' => $p->ulasan ? [
                     'ulasan_id' => $p->ulasan->ulasan_id,
@@ -484,6 +487,7 @@ class LaporanController extends Controller
 
         $usedFilenames = [];
         $totalExported = 0;
+        $isMultiCourseExport = (!$pembelajaranId || $pembelajaranId === 'all');
 
         foreach ($pendaftarans as $pendaftaran) {
             $sertifikat = $pendaftaran->sertifikat;
@@ -518,15 +522,20 @@ class LaporanController extends Controller
             }
 
             $filename = $certService->getCertificateFilename($sertifikat, $useSignedSuffix);
+            $targetCourseId = $pendaftaran->pembelajaran_id;
+            $courseFolderPrefix = $isMultiCourseExport ? "pembelajaran_{$targetCourseId}/" : "";
+            $uniqueFileKey = $courseFolderPrefix . $filename;
 
-            if (isset($usedFilenames[$filename])) {
-                $usedFilenames[$filename]++;
+            if (isset($usedFilenames[$uniqueFileKey])) {
+                $usedFilenames[$uniqueFileKey]++;
                 $ext = pathinfo($filename, PATHINFO_EXTENSION);
                 $base = pathinfo($filename, PATHINFO_FILENAME);
-                $filename = "{$base}_{$usedFilenames[$filename]}.{$ext}";
+                $filename = "{$base}_{$usedFilenames[$uniqueFileKey]}.{$ext}";
             } else {
-                $usedFilenames[$filename] = 1;
+                $usedFilenames[$uniqueFileKey] = 1;
             }
+
+            $entryZipPath = $courseFolderPrefix . $filename;
 
             // Utamakan membaca langsung berkas draft/signed yang sudah siap di disk private
             $diskPath = $certService->getCertificateStoragePath($sertifikat);
@@ -544,21 +553,21 @@ class LaporanController extends Controller
             }
 
             if ($diskPath && file_exists($diskPath)) {
-                $zip->addFile($diskPath, $filename);
+                $zip->addFile($diskPath, $entryZipPath);
             } else {
                 // Fallback render & simpan ke private disk sekaligus
                 try {
                     $certService->generateAndStoreDraftPdf($sertifikat);
                     $newDiskPath = $certService->getCertificateStoragePath($sertifikat);
                     if ($newDiskPath && file_exists($newDiskPath)) {
-                        $zip->addFile($newDiskPath, $filename);
+                        $zip->addFile($newDiskPath, $entryZipPath);
                     } else {
                         $pdfDom = $certService->renderPdf($sertifikat);
-                        $zip->addFromString($filename, $pdfDom->output());
+                        $zip->addFromString($entryZipPath, $pdfDom->output());
                     }
                 } catch (\Throwable $e) {
                     $pdfDom = $certService->renderPdf($sertifikat);
-                    $zip->addFromString($filename, $pdfDom->output());
+                    $zip->addFromString($entryZipPath, $pdfDom->output());
                 }
             }
 
@@ -572,7 +581,7 @@ class LaporanController extends Controller
                 $sertifikat->update(['diekspor_tte_pada' => now()]);
             }
 
-            $zip->setCompressionName($filename, \ZipArchive::CM_STORE);
+            $zip->setCompressionName($entryZipPath, \ZipArchive::CM_STORE);
             $totalExported++;
         }
 

@@ -613,6 +613,16 @@ class CertificateService
                             continue;
                         }
 
+                        // Proteksi struktur folder arsip multi-kursus:
+                        // Jika entri berkas berada di dalam subfolder pembelajaran_X atau kursus_X,
+                        // lewati berkas yang target kursusnya tidak cocok dengan kursus yang sedang diimpor
+                        if (preg_match('/(?:pembelajaran|kursus)_(\d+)/i', $entryName, $folderMatch)) {
+                            $folderCourseId = (int)$folderMatch[1];
+                            if ($folderCourseId > 0 && $folderCourseId !== $pembelajaranId) {
+                                continue;
+                            }
+                        }
+
                         // Cegah Zip Slip & sanitasi karakter tersembunyi
                         $baseName = basename($entryName);
                         $baseName = trim(str_replace(["\r", "\n", '"', "'", "\xEF\xBB\xBF"], '', $baseName));
@@ -620,7 +630,8 @@ class CertificateService
                             continue;
                         }
 
-                        $targetPath = $tempExtractDir . DIRECTORY_SEPARATOR . $baseName;
+                        // Berikan prefiks unik pada targetPath temporer agar berkas dengan nama sama tidak saling menimpa
+                        $targetPath = $tempExtractDir . DIRECTORY_SEPARATOR . uniqid('pdf_', true) . '_' . $baseName;
                         $entryContent = $zip->getFromIndex($i);
                         if ($entryContent === false) {
                             continue;
@@ -774,10 +785,45 @@ class CertificateService
                 }
 
                 try {
+                    $fileContents = file_get_contents($filePath);
+                    if ($fileContents === false) {
+                        throw new \RuntimeException("Gagal membaca isi berkas PDF: {$filename}");
+                    }
+
+                    // Proteksi Dokumen Tertukar Lintas Kursus:
+                    // Jika peserta terdaftar di pelatihan lain dan memiliki sertifikat di sana,
+                    // periksa apakah berkas PDF yang diunggah mencantumkan nomor sertifikat kursus lain tersebut.
+                    $otherCerts = Sertifikat::whereHas('pendaftaran', function($q) use ($pendaftaran, $pembelajaranId) {
+                        $q->where('pengguna_id', $pendaftaran->pengguna_id)
+                          ->where('pembelajaran_id', '!=', $pembelajaranId);
+                    })->with('pendaftaran.pembelajaran')->get();
+
+                    $belongsToOtherCourse = false;
+                    $otherCourseTitle = '';
+                    foreach ($otherCerts as $oc) {
+                        if (!empty($oc->nomor_sertifikat)) {
+                            $utf16Nomor = mb_convert_encoding($oc->nomor_sertifikat, 'UTF-16BE', 'UTF-8');
+                            if (str_contains($fileContents, $oc->nomor_sertifikat) || str_contains($fileContents, $utf16Nomor)) {
+                                $belongsToOtherCourse = true;
+                                $otherCourseTitle = $oc->pendaftaran?->pembelajaran?->judul_pembelajaran ?? 'Kursus Lain';
+                                break;
+                            }
+                        }
+                    }
+
+                    if ($belongsToOtherCourse) {
+                        $failures[] = [
+                            'filename' => $filename,
+                            'extracted_nip' => $nip,
+                            'error_code' => 'CROSS_COURSE_FILE_MISMATCH',
+                            'reason' => "Berkas PDF terdeteksi memuat nomor sertifikat milik pelatihan '{$otherCourseTitle}', bukan pelatihan ini ('{$pembelajaran->judul_pembelajaran}'). Berkas ditolak otomatis untuk mencegah data sertifikat tertukar."
+                        ];
+                        continue;
+                    }
+
                     // Simpan File Signed ke Private Storage & Update Database
                     $destFilename = "{$nip}_sign.pdf";
                     $destRelativePath = "certificates/pembelajaran_{$pembelajaranId}/signed/{$destFilename}";
-                    $fileContents = file_get_contents($filePath);
                     $fileHash = hash('sha256', $fileContents);
 
                     Storage::disk('local')->put($destRelativePath, $fileContents);

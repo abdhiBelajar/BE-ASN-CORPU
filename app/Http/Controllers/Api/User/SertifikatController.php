@@ -214,12 +214,76 @@ class SertifikatController extends Controller
 
     public function downloadAdmin(Request $request, $id)
     {
-        $sertifikat = Sertifikat::with(['pendaftaran.pembelajaran' => function($q) {
+        $query = Sertifikat::with(['pendaftaran.pembelajaran' => function($q) {
             $q->with(['pembelajaranJp', 'kategoriKursus']);
-        }, 'pendaftaran.pengguna'])->find($id);
+        }, 'pendaftaran.pengguna']);
+
+        // 1. Prioritaskan pencarian presisi berdasarkan UUID sertifikat_id
+        $sertifikat = (clone $query)->where('sertifikat_id', $id)->first();
+
+        // 2. Fallback: jika $id numerik (dikirim pendaftaran_id) atau ada pendaftaran_id di request
+        if (!$sertifikat && (is_numeric($id) || $request->filled('pendaftaran_id'))) {
+            $pendaftaranId = is_numeric($id) ? (int)$id : (int)$request->input('pendaftaran_id');
+            $sertifikat = (clone $query)->where('pendaftaran_id', $pendaftaranId)->first();
+        }
+
+        // 3. Fallback jika ada parameter pendaftaran_id eksplisit
+        if (!$sertifikat && $request->filled('pendaftaran_id')) {
+            $sertifikat = (clone $query)->where('pendaftaran_id', $request->input('pendaftaran_id'))->first();
+        }
 
         if (!$sertifikat) {
             return response()->json(['message' => 'Sertifikat tidak ditemukan'], 404);
+        }
+
+        // 4. Verifikasi Isolasi Kursus (Anti-Cross-Course Leak):
+        // Jika request menyertakan pembelajaran_id (kursus target pada baris tabel monitoring),
+        // pastikan sertifikat yang dimuat benar-benar milik pelatihan tersebut!
+        if ($request->filled('pembelajaran_id')) {
+            $expectedPembelajaranId = (int)$request->input('pembelajaran_id');
+            $currentPembelajaranId = (int)($sertifikat->pendaftaran?->pembelajaran_id ?? 0);
+
+            if ($expectedPembelajaranId > 0 && $currentPembelajaranId !== $expectedPembelajaranId) {
+                // Terjadi mismatch sertifikat ID yang diminta dengan kursus pada baris tabel!
+                // Cari sertifikat yang sah milik peserta ini untuk kursus target ($expectedPembelajaranId)
+                $userId = $sertifikat->pendaftaran?->pengguna_id;
+                if ($userId) {
+                    $correctCert = (clone $query)->whereHas('pendaftaran', function($pq) use ($userId, $expectedPembelajaranId) {
+                        $pq->where('pengguna_id', $userId)
+                           ->where('pembelajaran_id', $expectedPembelajaranId);
+                    })->first();
+
+                    if ($correctCert) {
+                        $sertifikat = $correctCert;
+                    }
+                }
+            }
+        }
+
+        // 5. Verifikasi Integritas Storage Path Berkas TTE:
+        // Pastikan signed_file_path fisik tidak mengarah ke folder kursus lain akibat salah impor
+        $currentPembelajaranId = (int)($sertifikat->pendaftaran?->pembelajaran_id ?? 0);
+        if ($sertifikat->status_tte === Sertifikat::STATUS_SIGNED && !empty($sertifikat->signed_file_path)) {
+            if (preg_match('/certificates\/pembelajaran_(\d+)\//', $sertifikat->signed_file_path, $m)) {
+                $filePathCourseId = (int)$m[1];
+                if ($filePathCourseId !== $currentPembelajaranId) {
+                    \Illuminate\Support\Facades\Log::warning("Pencegahan kontaminasi lintas kursus: Sertifikat {$sertifikat->sertifikat_id} memiliki signed_file_path kursus {$filePathCourseId}, seharusnya {$currentPembelajaranId}.");
+
+                    $certService = app(\App\Services\CertificateService::class);
+                    $expectedFilename = $certService->getCertificateFilename($sertifikat, true);
+                    $expectedPath = "certificates/pembelajaran_{$currentPembelajaranId}/signed/{$expectedFilename}";
+
+                    if (\Illuminate\Support\Facades\Storage::disk('local')->exists($expectedPath)) {
+                        $sertifikat->signed_file_path = $expectedPath;
+                        $sertifikat->tautan_berkas = $expectedPath;
+                        $sertifikat->save();
+                    } else {
+                        // Jangan sajikan berkas dari kursus lain; bersihkan path dan render dokumen asli kursus ini
+                        $sertifikat->signed_file_path = null;
+                        $sertifikat->status_tte = Sertifikat::STATUS_DRAFT_READY;
+                    }
+                }
+            }
         }
 
         $useSignedSuffix = $request->boolean('signed')
@@ -232,6 +296,12 @@ class SertifikatController extends Controller
     {
         $certService = app(\App\Services\CertificateService::class);
         $filename = $certService->getCertificateFilename($sertifikat, $useSignedSuffix);
+
+        $headers = [
+            'Cache-Control' => 'no-cache, no-store, must-revalidate',
+            'Pragma' => 'no-cache',
+            'Expires' => '0',
+        ];
 
         // Jika file sudah pre-generated di private disk (draft atau signed TTE), unduh langsung dari disk
         $diskPath = $certService->getCertificateStoragePath($sertifikat);
@@ -247,19 +317,26 @@ class SertifikatController extends Controller
             }
 
             if ($isInline) {
-                return response()->file($diskPath, [
+                return response()->file($diskPath, array_merge($headers, [
                     'Content-Type' => 'application/pdf',
                     'Content-Disposition' => 'inline; filename="' . $filename . '"',
-                ]);
+                ]));
             }
 
-            return response()->download($diskPath, $filename, [
+            return response()->download($diskPath, $filename, array_merge($headers, [
                 'Content-Type' => 'application/pdf',
-            ]);
+            ]));
         }
 
         // Fallback on-the-fly rendering jika file di disk belum siap
         $pdf = $certService->renderPdf($sertifikat);
-        return $isInline ? $pdf->stream($filename) : $pdf->download($filename);
+        if ($isInline) {
+            return response($pdf->output(), 200, array_merge($headers, [
+                'Content-Type' => 'application/pdf',
+                'Content-Disposition' => 'inline; filename="' . $filename . '"',
+            ]));
+        }
+
+        return $pdf->download($filename);
     }
 }
