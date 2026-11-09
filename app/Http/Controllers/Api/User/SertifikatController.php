@@ -222,7 +222,8 @@ class SertifikatController extends Controller
             return response()->json(['message' => 'Sertifikat tidak ditemukan'], 404);
         }
 
-        $useSignedSuffix = $request->boolean('signed') || $request->input('format') === 'signed';
+        $useSignedSuffix = $request->boolean('signed')
+            || in_array($request->input('format'), ['sign', 'nip_sign', 'signed', 'nip_signed'], true);
         return $this->generatePdfResponse($sertifikat, $useSignedSuffix);
     }
 

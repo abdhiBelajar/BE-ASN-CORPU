@@ -386,7 +386,7 @@ class LaporanController extends Controller
 
     /**
      * Bulk export sertifikat peserta kursus KPK ke dalam arsip ZIP
-     * di mana setiap berkas PDF di dalam ZIP dinamai dengan NIP peserta: {NIP}.pdf (atau {NIP}_signed.pdf).
+     * di mana setiap berkas PDF di dalam ZIP dinamai dengan NIP peserta: {NIP}.pdf (atau {NIP}_sign.pdf).
      * Menerapkan Rule Anti-Repetisi: Default hanya mengekspor sertifikat yang belum ber-TTE resmi (status_tte != signed).
      */
     public function exportKpkCertificatesZip(Request $request)
@@ -395,7 +395,8 @@ class LaporanController extends Controller
         @ini_set('memory_limit', '512M');
 
         $pembelajaranId = $request->input('pembelajaran_id');
-        $useSignedSuffix = $request->boolean('signed') || $request->input('format') === 'signed' || $request->input('format') === 'nip_signed';
+        $useSignedSuffix = $request->boolean('signed')
+            || in_array($request->input('format'), ['sign', 'nip_sign', 'signed', 'nip_signed'], true);
         $scope = $request->input('scope', 'pending_tte'); // 'pending_tte' (hanya belum TTE) atau 'all' (semua peserta lulus)
 
         $query = \App\Models\PendaftaranPembelajaran::with([

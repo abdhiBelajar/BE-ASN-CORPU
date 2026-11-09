@@ -248,7 +248,7 @@ class CertificateService
 
     /**
      * Menentukan nama berkas sertifikat yang diunduh.
-     * Khusus untuk kategori kursus KPK, berkas dinamai dengan NIP peserta: {NIP}.pdf (atau {NIP}_signed.pdf).
+     * Khusus untuk kategori kursus KPK, berkas dinamai dengan NIP peserta: {NIP}.pdf (atau {NIP}_sign.pdf).
      * Untuk kursus reguler, nama berkas menggunakan: Sertifikat_{Nama_Peserta}.pdf.
      */
     public function getCertificateFilename(Sertifikat $sertifikat, bool $useSignedSuffix = false): string
@@ -262,7 +262,7 @@ class CertificateService
             $cleanNip = strlen($digitsOnly) >= 8 ? $digitsOnly : preg_replace('/[^0-9A-Za-z_-]/', '', $nip);
 
             if (!empty($cleanNip) && $cleanNip !== '-') {
-                $suffix = $useSignedSuffix ? '_signed' : '';
+                $suffix = $useSignedSuffix ? '_sign' : '';
                 return "{$cleanNip}{$suffix}.pdf";
             }
 
@@ -393,7 +393,7 @@ class CertificateService
 
     /**
      * Merender PDF sertifikat draft dan menyimpannya ke private storage
-     * Path: storage/app/private/certificates/pembelajaran_{id}/drafts/{nip}_signed.pdf
+     * Path: storage/app/private/certificates/pembelajaran_{id}/drafts/{nip}_sign.pdf
      */
     public function generateAndStoreDraftPdf(Sertifikat $sertifikat): string
     {
@@ -406,7 +406,7 @@ class CertificateService
         $pdf = $this->renderPdf($sertifikat);
         $pembelajaranId = $sertifikat->pendaftaran?->pembelajaran_id ?? 0;
 
-        // Nama berkas standar draft: [NIP]_signed.pdf atau [NIP].pdf
+        // Nama berkas standar draft: [NIP]_sign.pdf atau [NIP].pdf
         $filename = $this->getCertificateFilename($sertifikat, true);
         $relativePath = "certificates/pembelajaran_{$pembelajaranId}/drafts/{$filename}";
 
@@ -583,11 +583,11 @@ class CertificateService
                 // Sanitasi nama berkas: hilangkan spasi, \r, \n, tanda petik, dan UTF-8 BOM
                 $filename = trim(str_replace(["\r", "\n", '"', "'", "\xEF\xBB\xBF"], '', basename($rawFilename)));
 
-                // Regex Parsing NIP: [NIP]_signed.pdf atau [NIP].pdf (mendukung fallback word boundary dan batch suffix)
+                // Regex Parsing NIP: [NIP]_sign.pdf atau [NIP].pdf (kompatibel mundur dengan _signed & duplikat unduhan)
                 $nip = null;
-                if (preg_match('/^(?<nip>\d{8,20})(?:_signed(?:_signed)?)?\.pdf$/i', $filename, $matches)) {
+                if (preg_match('/^(?<nip>\d{8,21})(?:_(?:sign|signed))*\s*(?:\(\d+\)|_\d+)?\.pdf$/i', $filename, $matches)) {
                     $nip = $matches['nip'];
-                } elseif (preg_match('/\b(?<nip>\d{8,20})\b/', $filename, $matches) && preg_match('/\.pdf$/i', $filename)) {
+                } elseif (preg_match('/(?<!\d)(?<nip>\d{8,21})(?!\d)/', $filename, $matches) && preg_match('/\.pdf$/i', $filename)) {
                     $nip = $matches['nip'];
                 }
 
@@ -596,7 +596,7 @@ class CertificateService
                         'filename' => $rawFilename,
                         'extracted_nip' => null,
                         'error_code' => 'INVALID_FILENAME_FORMAT',
-                        'reason' => 'Format nama berkas tidak sesuai standar [NIP]_signed.pdf atau [NIP].pdf.'
+                        'reason' => 'Format nama berkas tidak sesuai standar [NIP]_sign.pdf atau [NIP].pdf.'
                     ];
                     continue;
                 }
@@ -687,7 +687,7 @@ class CertificateService
 
                 try {
                     // Simpan File Signed ke Private Storage & Update Database
-                    $destFilename = "{$nip}_signed.pdf";
+                    $destFilename = "{$nip}_sign.pdf";
                     $destRelativePath = "certificates/pembelajaran_{$pembelajaranId}/signed/{$destFilename}";
                     $fileContents = file_get_contents($filePath);
                     $fileHash = hash('sha256', $fileContents);
