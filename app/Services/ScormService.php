@@ -237,7 +237,7 @@ class ScormService
                         "  var inst = (window.H5P && Array.isArray(window.H5P.instances)) ? window.H5P.instances[0] : null;\n" .
                         "  var vidEl = document.querySelector('video');\n" .
                         "  var hasVideo = Boolean((inst && inst.video) || vidEl);\n" .
-                        "  var videoAtEnd = true;\n" .
+                        "  var videoAtEnd = false;\n" .
                         "  if (hasVideo) {\n" .
                         "    var dur = (inst && typeof inst.getDuration === 'function' ? Number(inst.getDuration()) : 0) || (inst && inst.video && typeof inst.video.getDuration === 'function' ? Number(inst.video.getDuration()) : 0) || (vidEl && vidEl.duration > 0 ? Number(vidEl.duration) : 0);\n" .
                         "    var cur = (inst && inst.video && typeof inst.video.getCurrentTime === 'function' ? Number(inst.video.getCurrentTime()) : 0) || (vidEl ? Number(vidEl.currentTime) : 0);\n" .

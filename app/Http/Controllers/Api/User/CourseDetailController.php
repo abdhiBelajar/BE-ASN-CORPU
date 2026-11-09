@@ -101,6 +101,9 @@ class CourseDetailController extends Controller
                     $allMateriInThisModulDone = false;
                 }
 
+                $durasiMenit = max(1, (int) ($mat->durasi_menit ?: 1));
+                $waktuMunculMenit = max(1, (int) ($mat->waktu_muncul_tombol_menit ?: $durasiMenit));
+
                 return [
                     'materi_id' => $mat->materi_id,
                     'judul' => $mat->judul_materi,
@@ -108,7 +111,9 @@ class CourseDetailController extends Controller
                     'tipe' => $mat->tipe_materi,
                     'urutan' => $mat->urutan,
                     'tautan' => ($isApproved && !$isContentLocked) ? $mat->tautan_atau_berkas : null,
-                    'durasi' => $mat->durasi_menit,
+                    'durasi' => $durasiMenit,
+                    'gunakan_tombol_selesai' => $mat->gunakan_tombol_selesai !== null ? (bool) $mat->gunakan_tombol_selesai : true,
+                    'waktu_muncul_tombol_menit' => $waktuMunculMenit,
                     'is_read' => $isRead,
                     'is_locked' => $isContentLocked,
                     'pre_test' => $preTest ? [

@@ -278,7 +278,7 @@ class H5pService
           var hasH5pVideo = Boolean(inst && inst.video);
 
           if (!hasH5pVideo && !vidEl) {
-            return true;
+            return false;
           }
 
           var duration = 0;
@@ -449,7 +449,7 @@ class H5pService
               }
             } catch (e) {}
           });
-          if (h5pCompletionSent || pollCount > 120) {
+          if (h5pCompletionSent) {
             clearInterval(pollTimer);
           }
         }, 1000);

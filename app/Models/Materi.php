@@ -14,6 +14,14 @@ class Materi extends Model
     
     protected $guarded = [];
 
+    protected $casts = [
+        'durasi_menit' => 'integer',
+        'gunakan_tombol_selesai' => 'boolean',
+        'waktu_muncul_tombol_menit' => 'integer',
+        'apakah_wajib' => 'boolean',
+        'urutan' => 'integer',
+    ];
+
     public function modul()
     {
         return $this->belongsTo(Modul::class, 'modul_id', 'modul_id');

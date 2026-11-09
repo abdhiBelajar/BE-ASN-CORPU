@@ -237,8 +237,8 @@ class PembelajaranController extends Controller
             }
         }
 
-        // Jika kursus berstatus dipublikasikan atau ditolak, saat diedit otomatis kembali menjadi menunggu_approval
-        if ($pembelajaran->status === 'dipublikasikan' || $pembelajaran->status === 'ditolak') {
+        // Jika kursus pernah dipublikasikan atau ditolak, saat diedit otomatis kembali menjadi menunggu_approval
+        if ($pembelajaran->status === 'dipublikasikan' || $pembelajaran->status === 'ditolak' || $pembelajaran->dipublikasikan_pada !== null) {
             $updateData['status'] = 'menunggu_approval';
 
             \App\Models\ValidasiPembelajaran::updateOrCreate(

@@ -54,8 +54,16 @@ class KuisController extends Controller
         }
 
         $pembelajaran = \App\Models\Pembelajaran::find($modul->pembelajaran_id);
-        if ($pembelajaran && $pembelajaran->status === 'dipublikasikan') {
-            $pembelajaran->update(['status' => 'draft']);
+        if ($pembelajaran && ($pembelajaran->status === 'dipublikasikan' || $pembelajaran->dipublikasikan_pada !== null)) {
+            $pembelajaran->update(['status' => 'menunggu_approval']);
+            \App\Models\ValidasiPembelajaran::updateOrCreate(
+                ['pembelajaran_id' => $pembelajaran->pembelajaran_id],
+                [
+                    'divalidasi_oleh_pengguna_id' => $request->user()->pengguna_id,
+                    'status_validasi' => 'diajukan',
+                    'catatan' => 'Kuis modul diperbarui oleh Admin Komunitas. Menunggu validasi ulang Admin BKPSDM.'
+                ]
+            );
         }
 
         $tipeKuis = $request->input('tipe_kuis', 'evaluasi_modul');
@@ -213,8 +221,16 @@ class KuisController extends Controller
         }
 
         $pembelajaran = \App\Models\Pembelajaran::find($modul->pembelajaran_id);
-        if ($pembelajaran && $pembelajaran->status === 'dipublikasikan') {
-            $pembelajaran->update(['status' => 'draft']);
+        if ($pembelajaran && ($pembelajaran->status === 'dipublikasikan' || $pembelajaran->dipublikasikan_pada !== null)) {
+            $pembelajaran->update(['status' => 'menunggu_approval']);
+            \App\Models\ValidasiPembelajaran::updateOrCreate(
+                ['pembelajaran_id' => $pembelajaran->pembelajaran_id],
+                [
+                    'divalidasi_oleh_pengguna_id' => $request->user()->pengguna_id,
+                    'status_validasi' => 'diajukan',
+                    'catatan' => 'Kuis modul diperbarui oleh Admin Komunitas. Menunggu validasi ulang Admin BKPSDM.'
+                ]
+            );
         }
 
         $request->validate([
@@ -325,8 +341,16 @@ class KuisController extends Controller
         }
 
         $pembelajaran = \App\Models\Pembelajaran::find($modul->pembelajaran_id);
-        if ($pembelajaran->status === 'dipublikasikan') {
-            $pembelajaran->update(['status' => 'draft']);
+        if ($pembelajaran && ($pembelajaran->status === 'dipublikasikan' || $pembelajaran->dipublikasikan_pada !== null)) {
+            $pembelajaran->update(['status' => 'menunggu_approval']);
+            \App\Models\ValidasiPembelajaran::updateOrCreate(
+                ['pembelajaran_id' => $pembelajaran->pembelajaran_id],
+                [
+                    'divalidasi_oleh_pengguna_id' => $request->user()->pengguna_id,
+                    'status_validasi' => 'diajukan',
+                    'catatan' => 'Kuis modul dihapus oleh Admin Komunitas. Menunggu validasi ulang Admin BKPSDM.'
+                ]
+            );
         }
 
         $pembelajaranId = $modul->pembelajaran_id;

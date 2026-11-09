@@ -36,9 +36,21 @@ class ValidasiPembelajaranController extends Controller
         ]);
 
         return \Illuminate\Support\Facades\DB::transaction(function () use ($request, $pembelajaran_id) {
-            $pembelajaran = \App\Models\Pembelajaran::where('status', 'menunggu_approval')
-                ->lockForUpdate()
+            $pembelajaran = \App\Models\Pembelajaran::lockForUpdate()
                 ->findOrFail($pembelajaran_id);
+
+            // Idempotent response when the course was already approved in an earlier request.
+            if ($pembelajaran->status === 'dipublikasikan' && $request->status_validasi === 'disetujui') {
+                $existingValidasi = \App\Models\ValidasiPembelajaran::where('pembelajaran_id', $pembelajaran->pembelajaran_id)
+                    ->latest('validasi_id')
+                    ->first();
+
+                return response()->json([
+                    'message' => 'Pembelajaran sudah disetujui dan dipublikasikan.',
+                    'data' => $existingValidasi,
+                    'pembelajaran' => $pembelajaran
+                ]);
+            }
 
             // Validasi & Verifikasi JP jika disetujui (selalu mengikuti JP yang diisi Admin Komunitas)
             if ($request->status_validasi === 'disetujui') {
@@ -97,7 +109,7 @@ class ValidasiPembelajaranController extends Controller
                 'module'       => 'APPROVAL_KONTEN',
                 'action'       => $request->status_validasi === 'disetujui' ? 'APPROVE' : 'REJECT',
                 'severity'     => $request->status_validasi === 'disetujui' ? 'info' : 'warning',
-                'description'  => "Admin BKPSDM {$request->status_validasi} pengajuan kursus '{$pembelajaran->judul}'",
+                'description'  => "Admin BKPSDM {$request->status_validasi} pengajuan kursus '" . ($pembelajaran->judul_pembelajaran ?? $pembelajaran->judul) . "'",
                 'subject_type' => \App\Models\Pembelajaran::class,
                 'subject_id'   => $pembelajaran->pembelajaran_id,
                 'old_data'     => ['status' => $statusLama],

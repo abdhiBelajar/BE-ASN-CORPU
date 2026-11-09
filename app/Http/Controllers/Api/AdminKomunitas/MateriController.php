@@ -104,6 +104,8 @@ class MateriController extends Controller
             ],
             'file_video' => 'nullable|file|mimes:mp4,mov,ogg,qt,webm|max:512000',
             'durasi_menit' => 'nullable|integer|min:1',
+            'gunakan_tombol_selesai' => 'nullable',
+            'waktu_muncul_tombol_menit' => 'nullable|integer|min:1',
             'apakah_wajib' => 'nullable',
             'urutan' => [
                 'nullable', 'integer', 'min:1',
@@ -202,9 +204,13 @@ class MateriController extends Controller
 
         $maxUrutan = \App\Models\Materi::where('modul_id', $modul_id)->max('urutan') ?? 0;
         $urutan = $request->urutan ?? ($maxUrutan + 1);
-        $durasiMenit = $request->durasi_menit ?? 15;
+        $durasiMenit = max(1, (int) ($request->durasi_menit ?? 15));
+        $gunakanTombolSelesai = $request->has('gunakan_tombol_selesai')
+            ? filter_var($request->gunakan_tombol_selesai, FILTER_VALIDATE_BOOLEAN)
+            : true;
+        $waktuMunculTombolMenit = max(1, (int) ($request->input('waktu_muncul_tombol_menit') ?: $durasiMenit));
 
-        $materi = \App\Models\Materi::create([
+        $createPayload = [
             'modul_id' => $modul_id,
             'judul_materi' => $request->judul_materi,
             'deskripsi' => $request->deskripsi,
@@ -213,7 +219,14 @@ class MateriController extends Controller
             'durasi_menit' => $durasiMenit,
             'apakah_wajib' => $request->has('apakah_wajib') ? filter_var($request->apakah_wajib, FILTER_VALIDATE_BOOLEAN) : true,
             'urutan' => $urutan,
-        ]);
+        ];
+
+        if (\Illuminate\Support\Facades\Schema::hasColumn('materi', 'gunakan_tombol_selesai')) {
+            $createPayload['gunakan_tombol_selesai'] = $gunakanTombolSelesai;
+            $createPayload['waktu_muncul_tombol_menit'] = $waktuMunculTombolMenit;
+        }
+
+        $materi = \App\Models\Materi::create($createPayload);
 
         $this->rekalkulasiDurasiModul($modul_id);
         \App\Services\CourseProgressService::syncCourseParticipants($modul->pembelajaran_id);
@@ -267,6 +280,8 @@ class MateriController extends Controller
             'deskripsi' => 'nullable|string',
             'tipe_materi' => 'sometimes|in:pdf,video_embed,h5p,scorm,tautan_web',
             'durasi_menit' => 'sometimes|integer|min:1',
+            'gunakan_tombol_selesai' => 'nullable|in:0,1,true,false',
+            'waktu_muncul_tombol_menit' => 'nullable|integer|min:1',
             'apakah_wajib' => 'nullable|in:0,1,true,false',
             'urutan' => [
                 'sometimes', 'integer', 'min:1',
@@ -298,6 +313,19 @@ class MateriController extends Controller
 
         $newTipe = $request->input('tipe_materi', $materi->tipe_materi);
         $updateData = $request->only(['judul_materi', 'deskripsi', 'durasi_menit', 'urutan', 'tipe_materi']);
+        if (isset($updateData['durasi_menit'])) {
+            $updateData['durasi_menit'] = max(1, (int) $updateData['durasi_menit']);
+        }
+        if (\Illuminate\Support\Facades\Schema::hasColumn('materi', 'gunakan_tombol_selesai')) {
+            if ($request->has('gunakan_tombol_selesai')) {
+                $updateData['gunakan_tombol_selesai'] = filter_var($request->gunakan_tombol_selesai, FILTER_VALIDATE_BOOLEAN);
+            }
+            if ($request->filled('waktu_muncul_tombol_menit')) {
+                $updateData['waktu_muncul_tombol_menit'] = max(1, (int) $request->waktu_muncul_tombol_menit);
+            } elseif (isset($updateData['durasi_menit'])) {
+                $updateData['waktu_muncul_tombol_menit'] = $updateData['durasi_menit'];
+            }
+        }
         if ($request->has('apakah_wajib')) {
             $updateData['apakah_wajib'] = filter_var($request->apakah_wajib, FILTER_VALIDATE_BOOLEAN);
         }
