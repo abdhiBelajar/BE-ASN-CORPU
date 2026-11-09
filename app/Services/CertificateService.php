@@ -311,21 +311,46 @@ class CertificateService
 
         // ================= TEMPLATE KHUSUS KURSUS KPK (2 HALAMAN) =================
         if ($isKpk) {
-            $moduls = $pembelajaran ? $pembelajaran->moduls()->orderBy('urutan', 'asc')->get() : collect();
+            $moduls = $pembelajaran
+                ? $pembelajaran->moduls()->orderBy('urutan', 'asc')->orderBy('modul_id', 'asc')->get()
+                : collect();
+
+            // Cek ketersediaan modul berbobot JP positif
+            $hasPositiveJp = $moduls->contains(fn($m) => (float)($m->jp_modul ?? 0) > 0);
 
             $modulList = [];
             $totalJpModul = 0.0;
+            $rowNo = 1;
+
             foreach ($moduls as $index => $modul) {
                 $jp = (float)($modul->jp_modul ?? 0);
+
+                // 1. Modul 1 / Pendahuluan yang jumlah JP nya 0 dihilangkan dari tabel lampiran sertifikat
+                if ($hasPositiveJp && $jp <= 0) {
+                    continue;
+                }
+
                 $totalJpModul += $jp;
                 $jpFormatted = ((int)$jp == $jp) ? (int)$jp : number_format($jp, 1, ',', '');
+
+                // 2. Format judul materi: hilangkan penomoran modul, menghasilkan format "Modul {Nama Modul}"
+                // Contoh: "Modul 5: Tangan yang Menolak" -> "Modul Tangan yang Menolak"
+                $cleanJudul = self::formatJudulModulKpk($modul->judul_modul);
+
                 $modulList[] = [
-                    'no' => $index + 1,
+                    'no' => $rowNo++,
                     'urutan' => $modul->urutan ?: ($index + 1),
-                    'judul' => $modul->judul_modul,
+                    'judul' => $cleanJudul,
+                    'judul_asli' => $modul->judul_modul,
                     'jp' => $jp > 0 ? "{$jpFormatted} JP" : '-',
                     'jp_raw' => $jp,
                 ];
+            }
+
+            // Fallback durasi JP jika snapshot belum ada namun modul memiliki JP
+            if ($durasiJp <= 0 && $totalJpModul > 0) {
+                $durasiJp = $totalJpModul;
+                $durasiJpFormatted = ((int)$durasiJp == $durasiJp) ? (int)$durasiJp : number_format($durasiJp, 1, ',', '');
             }
 
             $totalJpFinal = $sertifikat->jp_snapshot > 0 ? (float)$sertifikat->jp_snapshot : ($totalJpModul > 0 ? $totalJpModul : $durasiJp);
@@ -423,6 +448,36 @@ class CertificateService
     }
 
     /**
+     * Memformat judul materi modul khusus sertifikat KPK:
+     * - Menghilangkan penomoran modul (misal: "Modul 1: ...", "Modul 5: ...", "1. ...")
+     * - Menjamin teks diawali dengan format rapi: "Modul {Judul Materi}"
+     *   Contoh: "Modul 5: Tangan yang Menolak" -> "Modul Tangan yang Menolak"
+     *           "Tangan yang Menolak"          -> "Modul Tangan yang Menolak"
+     */
+    public static function formatJudulModulKpk(?string $judul): string
+    {
+        $clean = trim((string)$judul);
+        if ($clean === '') {
+            return 'Modul';
+        }
+
+        // Hapus prefiks variasi penomoran modul seperti:
+        // "Modul 1: ...", "Modul 1. ...", "Modul 1 - ...", "Modul 1 ...", "Modul: ...", "Modul - ..."
+        $clean = preg_replace('/^modul\s*(?:\d+)?\s*[:.\-–—)]?\s*/i', '', $clean);
+
+        // Hapus sisa penomoran di depan jika masih ada, seperti: "1. ...", "1: ...", "1 - ..."
+        $clean = preg_replace('/^\d+\s*[:.\-–—)]\s*/', '', $clean);
+
+        $clean = trim($clean);
+
+        if ($clean === '') {
+            return 'Modul';
+        }
+
+        return 'Modul ' . $clean;
+    }
+
+    /**
      * Mendapatkan path absolut berkas fisik sertifikat di private disk.
      * Mengutamakan berkas ber-TTE resmi (signed), fallback ke berkas draft.
      */
@@ -437,6 +492,39 @@ class CertificateService
         }
 
         return null;
+    }
+
+    /**
+     * Memeriksa apakah berkas draft di storage private perlu diregenerasi:
+     * 1. Berkas fisik tidak ada atau berukuran 0
+     * 2. Berkas draft masih berukuran template lama yang belum terkompresi (> 1.2 MB)
+     * 3. Berkas draft dibuat sebelum pembaruan template blade sertifikat (filemtime template > filemtime draft)
+     */
+    public function isDraftOutdated(Sertifikat $sertifikat, ?string $diskPath = null): bool
+    {
+        if ($sertifikat->status_tte === Sertifikat::STATUS_SIGNED) {
+            return false; // Sertifikat ber-TTE resmi tidak boleh di-overwrite/diregenerasi
+        }
+
+        $diskPath = $diskPath ?: $this->getCertificateStoragePath($sertifikat, false);
+        if (!$diskPath || !file_exists($diskPath) || filesize($diskPath) === 0) {
+            return true;
+        }
+
+        if (filesize($diskPath) > 1200000) {
+            return true;
+        }
+
+        $pembelajaran = $sertifikat->pendaftaran?->pembelajaran;
+        $isKpk = $pembelajaran ? $pembelajaran->isKpkCourse() : false;
+        $templateView = $isKpk ? 'pdf/sertifikat_kpk.blade.php' : 'pdf/sertifikat.blade.php';
+        $templatePath = resource_path("views/{$templateView}");
+
+        if (file_exists($templatePath) && filemtime($templatePath) > filemtime($diskPath)) {
+            return true;
+        }
+
+        return false;
     }
 
     /**

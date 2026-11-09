@@ -531,9 +531,9 @@ class LaporanController extends Controller
             // Utamakan membaca langsung berkas draft/signed yang sudah siap di disk private
             $diskPath = $certService->getCertificateStoragePath($sertifikat);
 
-            // Proteksi kompresi: Jika berkas draft belum siap atau masih berukuran lama (> 1.2 MB), regenerate otomatis
+            // Proteksi kompresi & template update: Jika berkas draft belum siap atau outdated, regenerate otomatis
             if ($sertifikat->status_tte !== \App\Models\Sertifikat::STATUS_SIGNED) {
-                if (!$diskPath || !file_exists($diskPath) || filesize($diskPath) > 1200000) {
+                if (!$diskPath || !file_exists($diskPath) || $certService->isDraftOutdated($sertifikat, $diskPath)) {
                     try {
                         $certService->generateAndStoreDraftPdf($sertifikat);
                         $diskPath = $certService->getCertificateStoragePath($sertifikat);

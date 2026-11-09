@@ -313,8 +313,8 @@
                     <tbody>
                         @forelse ($modulList as $index => $modul)
                             <tr>
-                                <td class="col-no">{{ $index + 1 }}</td>
-                                <td class="col-materi">Modul {{ $modul['urutan'] }}: {{ $modul['judul'] }}</td>
+                                <td class="col-no">{{ $loop->iteration }}</td>
+                                <td class="col-materi">{{ $modul['judul'] }}</td>
                                 <td class="col-jp">{{ $modul['jp'] }}</td>
                             </tr>
                         @empty

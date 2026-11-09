@@ -19,23 +19,25 @@ class ResetKpkTteCommand extends Command
                             {--course-id= : ID Kursus KPK spesifik yang ingin ditarik kembali sertifikatnya}
                             {--limit= : Jumlah sertifikat yang ingin di-reset (contoh: 10)}
                             {--all : Tarik kembali seluruh sertifikat signed pada kursus KPK yang dipilih}
+                            {--drafts : Regenerasi seluruh berkas draft sertifikat KPK (belum signed) ke format template terbaru}
                             {--force : Jalankan langsung tanpa pertanyaan konfirmasi}';
 
     /**
      * The console command description.
      */
-    protected $description = 'Menarik kembali sertifikat KPK yang sudah berstatus signed (TTE) ke status draft_ready untuk keperluan pengujian ekspor TTE ulang tanpa perlu peserta mengulang kursus';
+    protected $description = 'Menarik kembali sertifikat KPK yang sudah berstatus signed (TTE) ke status draft_ready atau meregenerasi berkas draft ke template terbaru';
 
     public function handle(CertificateService $certService): int
     {
         $this->info('========================================================================');
-        $this->info('  PENARIKAN KEMBALI SERTIFIKAT KPK KE STATUS PENDING TTE (RESET DRAFT)  ');
+        $this->info('  MANAJEMEN & REGENERASI DRAFT SERTIFIKAT KPK (PENDING TTE / TEMPLATE)  ');
         $this->info('========================================================================');
         $this->line('');
 
         $courseId = $this->option('course-id');
         $limit = $this->option('limit') ? (int)$this->option('limit') : null;
         $isAll = (bool)$this->option('all');
+        $isDraftsOnly = (bool)$this->option('drafts');
         $force = (bool)$this->option('force');
 
         // 1. Cari kursus KPK
@@ -52,6 +54,45 @@ class ResetKpkTteCommand extends Command
         }
 
         $courseIds = $kpkCourses->pluck('pembelajaran_id')->toArray();
+
+        // Mode Khusus: Regenerasi seluruh berkas draft KPK ke template terbaru
+        if ($isDraftsOnly) {
+            $draftQuery = Sertifikat::whereHas('pendaftaran', function ($q) use ($courseIds) {
+                $q->whereIn('pembelajaran_id', $courseIds);
+            })
+            ->where('status_tte', '!=', Sertifikat::STATUS_SIGNED)
+            ->with(['pendaftaran.pengguna', 'pendaftaran.pembelajaran']);
+
+            if ($limit && $limit > 0) {
+                $draftQuery->limit($limit);
+            }
+
+            $drafts = $draftQuery->get();
+            if ($drafts->isEmpty()) {
+                $this->warn('Tidak ditemukan berkas draft sertifikat KPK yang perlu diregenerasi.');
+                return 0;
+            }
+
+            $this->info("Menemukan {$drafts->count()} sertifikat draft KPK yang akan diregenerasi dengan template terbaru...");
+            $progressBar = $this->output->createProgressBar($drafts->count());
+            $progressBar->start();
+
+            $regeneratedCount = 0;
+            foreach ($drafts as $draft) {
+                try {
+                    $certService->generateAndStoreDraftPdf($draft);
+                    $regeneratedCount++;
+                } catch (\Throwable $e) {
+                    $this->error("\nGagal regenerasi draft NIP {$draft->nip_snapshot}: " . $e->getMessage());
+                }
+                $progressBar->advance();
+            }
+
+            $progressBar->finish();
+            $this->newLine(2);
+            $this->info("Berhasil meregenerasi {$regeneratedCount} berkas draft KPK ke format template terbaru!");
+            return 0;
+        }
 
         // 2. Query sertifikat berstatus signed yang sudah dikirim ke peserta
         $certQuery = Sertifikat::whereHas('pendaftaran', function ($q) use ($courseIds) {
