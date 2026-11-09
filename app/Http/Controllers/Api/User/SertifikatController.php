@@ -224,10 +224,11 @@ class SertifikatController extends Controller
 
         $useSignedSuffix = $request->boolean('signed')
             || in_array($request->input('format'), ['sign', 'nip_sign', 'signed', 'nip_signed'], true);
-        return $this->generatePdfResponse($sertifikat, $useSignedSuffix);
+        $isInline = $request->boolean('preview') || $request->boolean('stream') || $request->input('disposition') === 'inline';
+        return $this->generatePdfResponse($sertifikat, $useSignedSuffix, $isInline);
     }
 
-    private function generatePdfResponse($sertifikat, bool $useSignedSuffix = false)
+    private function generatePdfResponse($sertifikat, bool $useSignedSuffix = false, bool $isInline = false)
     {
         $certService = app(\App\Services\CertificateService::class);
         $filename = $certService->getCertificateFilename($sertifikat, $useSignedSuffix);
@@ -245,6 +246,13 @@ class SertifikatController extends Controller
                 }
             }
 
+            if ($isInline) {
+                return response()->file($diskPath, [
+                    'Content-Type' => 'application/pdf',
+                    'Content-Disposition' => 'inline; filename="' . $filename . '"',
+                ]);
+            }
+
             return response()->download($diskPath, $filename, [
                 'Content-Type' => 'application/pdf',
             ]);
@@ -252,6 +260,6 @@ class SertifikatController extends Controller
 
         // Fallback on-the-fly rendering jika file di disk belum siap
         $pdf = $certService->renderPdf($sertifikat);
-        return $pdf->download($filename);
+        return $isInline ? $pdf->stream($filename) : $pdf->download($filename);
     }
 }
