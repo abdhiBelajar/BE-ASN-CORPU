@@ -123,5 +123,53 @@ class NotificationController extends Controller
             ],
         ]);
     }
+
+    /**
+     * DELETE /api/notifications/{id}
+     * Hapus satu notifikasi milik pengguna.
+     */
+    public function destroy(Request $request, string $id)
+    {
+        $user = $request->user();
+
+        $notification = UserNotification::where('notifiable_id', $user->pengguna_id)
+            ->where('id', $id)
+            ->firstOrFail();
+
+        $notification->delete();
+
+        $unreadCount = UserNotification::where('notifiable_id', $user->pengguna_id)
+            ->whereNull('read_at')
+            ->count();
+
+        return response()->json([
+            'message' => 'Notifikasi berhasil dihapus.',
+            'data' => [
+                'id' => $id,
+            ],
+            'meta' => [
+                'unread_count' => $unreadCount,
+            ],
+        ]);
+    }
+
+    /**
+     * DELETE /api/notifications/clear-all
+     * Hapus seluruh notifikasi milik pengguna.
+     */
+    public function destroyAll(Request $request)
+    {
+        $user = $request->user();
+
+        UserNotification::where('notifiable_id', $user->pengguna_id)
+            ->delete();
+
+        return response()->json([
+            'message' => 'Semua notifikasi berhasil dihapus.',
+            'meta' => [
+                'unread_count' => 0,
+            ],
+        ]);
+    }
 }
 
