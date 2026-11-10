@@ -46,9 +46,9 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('lupa-sandi', function (Request $r) {
             $nip = trim((string) $r->input('nip'));
             if ($nip !== '') {
-                return Limit::perMinute(3)->by('lupa_sandi:nip:' . strtolower($nip));
+                return Limit::perMinute(30)->by('lupa_sandi:nip:' . strtolower($nip));
             }
-            return Limit::perMinute(5)->by('lupa_sandi:ip:' . $r->ip());
+            return Limit::perMinute(120)->by('lupa_sandi:ip:' . $r->ip());
         });
 
         RateLimiter::for('verify-otp', function (Request $r) {

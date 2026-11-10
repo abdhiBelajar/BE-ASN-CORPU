@@ -264,6 +264,25 @@ class PenggunaController extends Controller
             $pengguna->save();
         });
 
+        // Pemulihan: jika email diubah atau status diaktifkan kembali secara manual oleh Admin BKPSDM
+        if ($request->has('email') || ($request->has('status') && $request->status === 'aktif')) {
+            $nipKey = strtolower($pengguna->nip);
+            \Illuminate\Support\Facades\Cache::forget('forgot_password_attempts:' . $nipKey);
+            \Illuminate\Support\Facades\RateLimiter::clear('forgot_password_cooldown:' . $nipKey);
+            \Illuminate\Support\Facades\RateLimiter::clear('email_verify_lockout:' . $nipKey);
+            \Illuminate\Support\Facades\RateLimiter::clear('otp_verify_lockout:' . $nipKey);
+            \Illuminate\Support\Facades\RateLimiter::clear('login_failed_account:' . $nipKey);
+
+            $blockedSessions = \Illuminate\Support\Facades\Cache::get('nip_blocked_sessions:' . $nipKey, []);
+            foreach ($blockedSessions as $devId) {
+                \Illuminate\Support\Facades\Cache::forget('forgot_password_session_blocked:' . $devId);
+                \Illuminate\Support\Facades\Cache::forget('forgot_password_session_attempts:' . $devId);
+                \Illuminate\Support\Facades\RateLimiter::clear('forgot_password_session_cooldown:' . $devId);
+                \Illuminate\Support\Facades\RateLimiter::clear('login_blocked_device:' . $devId);
+            }
+            \Illuminate\Support\Facades\Cache::forget('nip_blocked_sessions:' . $nipKey);
+        }
+
         $userData = $pengguna->fresh()->toArray();
         $userData['roles'] = $pengguna->fresh()->roles_list;
         $ak = \App\Models\AdminKomunitas::where('pengguna_id', $pengguna->pengguna_id)->first();
@@ -302,6 +321,19 @@ class PenggunaController extends Controller
         $pengguna = \App\Models\Pengguna::findOrFail($id);
         $pengguna->acakKataSandi()->save();
         $pengguna->tokens()->delete();
+
+        $nipKey = strtolower($pengguna->nip);
+        $blockedSessions = \Illuminate\Support\Facades\Cache::get('nip_blocked_sessions:' . $nipKey, []);
+        foreach ($blockedSessions as $devId) {
+            \Illuminate\Support\Facades\Cache::forget('forgot_password_session_blocked:' . $devId);
+            \Illuminate\Support\Facades\Cache::forget('forgot_password_session_attempts:' . $devId);
+            \Illuminate\Support\Facades\RateLimiter::clear('forgot_password_session_cooldown:' . $devId);
+            \Illuminate\Support\Facades\RateLimiter::clear('login_blocked_device:' . $devId);
+        }
+        \Illuminate\Support\Facades\Cache::forget('nip_blocked_sessions:' . $nipKey);
+        \Illuminate\Support\Facades\RateLimiter::clear('login_failed_account:' . $nipKey);
+        \Illuminate\Support\Facades\RateLimiter::clear('email_verify_lockout:' . $nipKey);
+        \Illuminate\Support\Facades\RateLimiter::clear('otp_verify_lockout:' . $nipKey);
 
         \App\Services\LogAktivitasService::log([
             'module'       => 'MANAJEMEN_PENGGUNA',
