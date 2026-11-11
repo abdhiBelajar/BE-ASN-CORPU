@@ -31,6 +31,7 @@ class PenggunaController extends Controller
                 $q->where('nama_lengkap', 'like', '%' . $search . '%')
                   ->orWhere('nip', 'like', '%' . $search . '%')
                   ->orWhere('email', 'like', '%' . $search . '%')
+                  ->orWhere('jabatan', 'like', '%' . $search . '%')
                   ->orWhere('rumpun_jabatan', 'like', '%' . $search . '%')
                   ->orWhere('unit_kerja', 'like', '%' . $search . '%');
             });
@@ -197,6 +198,7 @@ class PenggunaController extends Controller
             'roles' => 'nullable|array|min:1',
             'roles.*' => 'in:root,admin_bkpsdm,admin_komunitas,peserta',
             'peran' => 'nullable|in:root,admin_bkpsdm,admin_komunitas,peserta',
+            'jabatan' => 'nullable|string|max:150',
             'rumpun_jabatan' => 'nullable|in:JPT,JA,JF,JP,Pelaksana',
             'status' => 'nullable|in:aktif,nonaktif',
             'komunitas_id' => 'nullable|exists:komunitas,komunitas_id'
@@ -247,6 +249,10 @@ class PenggunaController extends Controller
                 $pengguna->email = $request->email;
             }
 
+            if ($request->has('jabatan')) {
+                $pengguna->jabatan = $request->filled('jabatan') ? trim($request->jabatan) : null;
+            }
+
             if ($request->has('rumpun_jabatan')) {
                 $rumpun = $request->rumpun_jabatan === 'Pelaksana' ? 'JP' : $request->rumpun_jabatan;
                 $pengguna->rumpun_jabatan = $rumpun;
@@ -260,7 +266,7 @@ class PenggunaController extends Controller
                 }
             }
             
-            $dataLama = $pengguna->only(['nama_lengkap', 'unit_kerja', 'email', 'status', 'peran', 'rumpun_jabatan']);
+            $dataLama = $pengguna->only(['nama_lengkap', 'unit_kerja', 'email', 'status', 'peran', 'rumpun_jabatan', 'jabatan']);
             $pengguna->save();
         });
 
