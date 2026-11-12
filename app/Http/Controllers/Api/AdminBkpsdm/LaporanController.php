@@ -8,6 +8,8 @@ use Illuminate\Support\Facades\DB;
 
 class LaporanController extends Controller
 {
+    public const DEFAULT_EXPORT_BATCH_SIZE = 20;
+
     /**
      * Helper method to get formatted and filtered peserta data
      */
@@ -294,14 +296,25 @@ class LaporanController extends Controller
             });
         }
 
-        $allUlasan = $query->latest('dikirim_pada')->get();
-
-        $totalUlasan = $allUlasan->count();
-        $avgRating = $totalUlasan > 0 ? round($allUlasan->avg('skor_rating'), 1) : 0;
-        $puasCount = $allUlasan->where('skor_rating', '>=', 4)->count();
+        $totalUlasan = (clone $query)->count();
+        $avgRating = $totalUlasan > 0 ? round((float) (clone $query)->avg('skor_rating'), 1) : 0;
+        $puasCount = (clone $query)->where('skor_rating', '>=', 4)->count();
         $persenPuas = $totalUlasan > 0 ? round(($puasCount / $totalUlasan) * 100) : 0;
 
-        $items = $allUlasan->map(function ($u) {
+        $distribusiRaw = (clone $query)
+            ->selectRaw('skor_rating, COUNT(*) as total')
+            ->groupBy('skor_rating')
+            ->pluck('total', 'skor_rating');
+
+        $pelatihanTerulas = (clone $query)
+            ->join('pendaftaran_pembelajaran', 'ulasan_pembelajaran.pendaftaran_id', '=', 'pendaftaran_pembelajaran.pendaftaran_id')
+            ->distinct('pendaftaran_pembelajaran.pembelajaran_id')
+            ->count('pendaftaran_pembelajaran.pembelajaran_id');
+
+        $perPage = max(1, min((int) $request->integer('per_page', 15), 100));
+        $paginator = $query->orderByDesc('dikirim_pada')->orderByDesc('ulasan_id')->paginate($perPage);
+
+        $items = $paginator->getCollection()->map(function ($u) {
             return [
                 'ulasan_id' => $u->ulasan_id,
                 'skor_rating' => (int) $u->skor_rating,
@@ -321,7 +334,7 @@ class LaporanController extends Controller
                     'nama_komunitas' => $u->pendaftaran?->pembelajaran?->komunitas?->nama_komunitas ?? '-',
                 ]
             ];
-        });
+        })->values();
 
         return response()->json([
             'message' => 'Data ulasan berhasil diambil',
@@ -330,15 +343,24 @@ class LaporanController extends Controller
                     'total_ulasan' => $totalUlasan,
                     'rata_rata_rating' => $avgRating,
                     'persen_puas' => $persenPuas,
+                    'pelatihan_terulas' => $pelatihanTerulas,
                     'distribusi' => [
-                        5 => $allUlasan->where('skor_rating', 5)->count(),
-                        4 => $allUlasan->where('skor_rating', 4)->count(),
-                        3 => $allUlasan->where('skor_rating', 3)->count(),
-                        2 => $allUlasan->where('skor_rating', 2)->count(),
-                        1 => $allUlasan->where('skor_rating', 1)->count(),
+                        5 => (int) ($distribusiRaw[5] ?? 0),
+                        4 => (int) ($distribusiRaw[4] ?? 0),
+                        3 => (int) ($distribusiRaw[3] ?? 0),
+                        2 => (int) ($distribusiRaw[2] ?? 0),
+                        1 => (int) ($distribusiRaw[1] ?? 0),
                     ]
                 ],
-                'ulasan' => $items
+                'ulasan' => $items,
+                'meta' => [
+                    'current_page' => $paginator->currentPage(),
+                    'last_page' => $paginator->lastPage(),
+                    'per_page' => $paginator->perPage(),
+                    'total' => $paginator->total(),
+                    'from' => $paginator->firstItem() ?? 0,
+                    'to' => $paginator->lastItem() ?? 0,
+                ],
             ]
         ]);
     }
@@ -353,20 +375,22 @@ class LaporanController extends Controller
             ->filter(fn($c) => $c->isKpkCourse())
             ->values()
             ->map(function ($c) {
-                $totalLulus = \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $c->pembelajaran_id)
-                    ->whereIn('status_pendaftaran', ['lulus', 'selesai'])
-                    ->count();
+                $baseGraduatedQuery = \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $c->pembelajaran_id)
+                    ->whereIn('status_pendaftaran', ['lulus', 'selesai']);
+
+                $totalLulus = (clone $baseGraduatedQuery)->count();
 
                 $totalSertifikat = \App\Models\Sertifikat::whereHas('pendaftaran', function ($q) use ($c) {
                     $q->where('pembelajaran_id', $c->pembelajaran_id);
                 })->count();
 
-                // Sertifikat yang sudah ber-TTE resmi B-Sign (signed)
-                $totalSignedTte = \App\Models\Sertifikat::whereHas('pendaftaran', function ($q) use ($c) {
-                    $q->where('pembelajaran_id', $c->pembelajaran_id);
-                })->where('status_tte', \App\Models\Sertifikat::STATUS_SIGNED)->count();
+                // Hitung dari basis peserta lulus agar konsisten dengan filter antrean pada exportKpkCertificatesZip
+                $totalSignedTte = (clone $baseGraduatedQuery)
+                    ->whereHas('sertifikat', function ($q) {
+                        $q->where('status_tte', \App\Models\Sertifikat::STATUS_SIGNED);
+                    })
+                    ->count();
 
-                // Peserta lulus yang belum memiliki sertifikat TTE resmi (antrean ekspor TTE B-Sign)
                 $totalPendingTte = max(0, $totalLulus - $totalSignedTte);
 
                 return [
@@ -407,6 +431,7 @@ class LaporanController extends Controller
             'pembelajaran.kategoriKursus',
             'pembelajaran.pembelajaranJp',
             'pembelajaran.komunitas',
+            'pembelajaran.moduls',
             'sertifikat'
         ])->whereIn('status_pendaftaran', ['lulus', 'selesai']);
 
@@ -414,13 +439,10 @@ class LaporanController extends Controller
             $query->where('pembelajaran_id', $pembelajaranId);
         }
 
-        // Rule Anti-Repetisi: Jika scope !== 'all', kecualikan sertifikat yang telah berstatus signed TTE
+        // Rule Anti-Repetisi: kecualikan peserta yang sudah memiliki sertifikat ber-TTE resmi (termasuk status_tte NULL)
         if ($scope !== 'all') {
-            $query->where(function ($q) {
-                $q->whereDoesntHave('sertifikat')
-                  ->orWhereHas('sertifikat', function ($sq) {
-                      $sq->where('status_tte', '!=', \App\Models\Sertifikat::STATUS_SIGNED);
-                  });
+            $query->whereDoesntHave('sertifikat', function ($sq) {
+                $sq->where('status_tte', \App\Models\Sertifikat::STATUS_SIGNED);
             });
         }
 
@@ -432,9 +454,16 @@ class LaporanController extends Controller
             });
         }
 
-        $pendaftarans = $query->latest('diselesaikan_pada')->get()->filter(function ($p) {
-            return $p->pembelajaran && $p->pembelajaran->isKpkCourse();
-        })->values();
+        // Urutan kronologis deterministik dengan tie-breaker PK agar slice antar batch tidak bergeser bila ada lulusan baru
+        $pendaftarans = $query
+            ->orderByRaw('diselesaikan_pada IS NULL ASC')
+            ->orderBy('diselesaikan_pada', 'asc')
+            ->orderBy('pendaftaran_id', 'asc')
+            ->get()
+            ->filter(function ($p) {
+                return $p->pembelajaran && $p->pembelajaran->isKpkCourse();
+            })
+            ->values();
 
         $totalRecords = $pendaftarans->count();
 
@@ -450,12 +479,11 @@ class LaporanController extends Controller
             ], 422);
         }
 
-        // Rule Pembagian Batch Ekspor: per 10 sertifikat agar ekspor ringan di server & praktis untuk antrean B-Sign
-        $batchSize = max(1, min(100, (int)$request->input('batch_size', 10)));
+        $batchSize = max(1, min(100, (int)$request->input('batch_size', self::DEFAULT_EXPORT_BATCH_SIZE)));
         $totalBatches = (int)ceil($totalRecords / $batchSize);
         $batchParam = $request->input('batch_number', 1);
 
-        $isAll = ($batchParam === 'all');
+        $isAll = strtolower(trim((string)$batchParam)) === 'all';
         $batchNumber = 1;
 
         if (!$isAll) {
@@ -487,105 +515,156 @@ class LaporanController extends Controller
 
         $usedFilenames = [];
         $totalExported = 0;
+        $renderedCount = 0;
+        $exportedPendingIds = [];
+        $exportedAllIds = [];
+        $zipClosed = false;
         $isMultiCourseExport = (!$pembelajaranId || $pembelajaranId === 'all');
 
-        foreach ($pendaftarans as $pendaftaran) {
-            $sertifikat = $pendaftaran->sertifikat;
-            if (!$sertifikat) {
-                $user = $pendaftaran->pengguna;
-                $pemb = $pendaftaran->pembelajaran;
-                $jpDet = $pemb?->pembelajaranJp ? $pemb->pembelajaranJp->first() : null;
-                $jpVal = $jpDet && $jpDet->jp_final ? (float)$jpDet->jp_final : 0;
+        try {
+            foreach ($pendaftarans as $pendaftaran) {
+                $sertifikat = $pendaftaran->sertifikat;
+                if (!$sertifikat) {
+                    $user = $pendaftaran->pengguna;
+                    $pemb = $pendaftaran->pembelajaran;
+                    $jpDet = $pemb?->pembelajaranJp ? $pemb->pembelajaranJp->first() : null;
+                    $jpVal = $jpDet && $jpDet->jp_final ? (float)$jpDet->jp_final : 0;
+                    $tanggalTerbit = $pendaftaran->diselesaikan_pada
+                        ? \Carbon\Carbon::parse($pendaftaran->diselesaikan_pada)
+                        : now();
 
-                $sertifikat = DB::transaction(function() use ($pendaftaran, $certService, $user, $jpVal) {
-                    $existing = \App\Models\Sertifikat::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->lockForUpdate()->first();
-                    if ($existing) {
-                        return $existing;
+                    $sertifikat = DB::transaction(function() use ($pendaftaran, $certService, $user, $jpVal, $tanggalTerbit) {
+                        $existing = \App\Models\Sertifikat::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->lockForUpdate()->first();
+                        if ($existing) {
+                            return $existing;
+                        }
+
+                        $nomor = $certService->generateNomorSertifikat(now());
+                        $verificationCode = $certService->generateVerificationCode();
+
+                        return \App\Models\Sertifikat::create([
+                            'pendaftaran_id' => $pendaftaran->pendaftaran_id,
+                            'nomor_sertifikat' => $nomor,
+                            'verification_code' => $verificationCode,
+                            'nama_lengkap_snapshot' => $user->nama_lengkap ?? 'Peserta',
+                            'nip_snapshot' => $user->nip ?? '-',
+                            'unit_kerja_snapshot' => $user->unit_kerja ?? 'Pemerintah Kabupaten Buleleng',
+                            'jp_snapshot' => $jpVal,
+                            'status_tte' => \App\Models\Sertifikat::STATUS_DRAFT_READY,
+                            'tersedia_untuk_peserta_pada' => $tanggalTerbit->copy()->addDays(\App\Services\KpkCertificateCooldown::COOLDOWN_DAYS),
+                            'tanggal_terbit' => $tanggalTerbit,
+                            'tautan_berkas' => '-'
+                        ]);
+                    });
+                    $sertifikat->setRelation('pendaftaran', $pendaftaran);
+                }
+
+                $filename = $certService->getCertificateFilename($sertifikat, $useSignedSuffix);
+                $targetCourseId = $pendaftaran->pembelajaran_id;
+                $courseFolderPrefix = $isMultiCourseExport ? "pembelajaran_{$targetCourseId}/" : "";
+                $uniqueFileKey = $courseFolderPrefix . $filename;
+
+                if (isset($usedFilenames[$uniqueFileKey])) {
+                    $usedFilenames[$uniqueFileKey]++;
+                    $ext = pathinfo($filename, PATHINFO_EXTENSION);
+                    $base = pathinfo($filename, PATHINFO_FILENAME);
+                    $filename = "{$base}_{$usedFilenames[$uniqueFileKey]}.{$ext}";
+                } else {
+                    $usedFilenames[$uniqueFileKey] = 1;
+                }
+
+                $entryZipPath = $courseFolderPrefix . $filename;
+
+                $diskPath = $certService->getCertificateStoragePath($sertifikat);
+                $didRender = false;
+
+                if ($sertifikat->status_tte !== \App\Models\Sertifikat::STATUS_SIGNED) {
+                    if (!$diskPath || !file_exists($diskPath) || $certService->isDraftOutdated($sertifikat, $diskPath)) {
+                        $didRender = true;
+                        try {
+                            $certService->generateAndStoreDraftPdf($sertifikat);
+                            $diskPath = $certService->getCertificateStoragePath($sertifikat);
+                        } catch (\Throwable $e) {
+                            // Fallback render on-the-fly di bawah
+                        }
                     }
+                }
 
-                    $nomor = $certService->generateNomorSertifikat(now());
-                    $verificationCode = $certService->generateVerificationCode();
-
-                    return \App\Models\Sertifikat::create([
-                        'pendaftaran_id' => $pendaftaran->pendaftaran_id,
-                        'nomor_sertifikat' => $nomor,
-                        'verification_code' => $verificationCode,
-                        'nama_lengkap_snapshot' => $user->nama_lengkap ?? 'Peserta',
-                        'nip_snapshot' => $user->nip ?? '-',
-                        'unit_kerja_snapshot' => $user->unit_kerja ?? 'Pemerintah Kabupaten Buleleng',
-                        'jp_snapshot' => $jpVal,
-                        'tanggal_terbit' => $pendaftaran->diselesaikan_pada ?? now(),
-                        'tautan_berkas' => '-'
-                    ]);
-                });
-                $sertifikat->setRelation('pendaftaran', $pendaftaran);
-            }
-
-            $filename = $certService->getCertificateFilename($sertifikat, $useSignedSuffix);
-            $targetCourseId = $pendaftaran->pembelajaran_id;
-            $courseFolderPrefix = $isMultiCourseExport ? "pembelajaran_{$targetCourseId}/" : "";
-            $uniqueFileKey = $courseFolderPrefix . $filename;
-
-            if (isset($usedFilenames[$uniqueFileKey])) {
-                $usedFilenames[$uniqueFileKey]++;
-                $ext = pathinfo($filename, PATHINFO_EXTENSION);
-                $base = pathinfo($filename, PATHINFO_FILENAME);
-                $filename = "{$base}_{$usedFilenames[$uniqueFileKey]}.{$ext}";
-            } else {
-                $usedFilenames[$uniqueFileKey] = 1;
-            }
-
-            $entryZipPath = $courseFolderPrefix . $filename;
-
-            // Utamakan membaca langsung berkas draft/signed yang sudah siap di disk private
-            $diskPath = $certService->getCertificateStoragePath($sertifikat);
-
-            // Proteksi kompresi & template update: Jika berkas draft belum siap atau outdated, regenerate otomatis
-            if ($sertifikat->status_tte !== \App\Models\Sertifikat::STATUS_SIGNED) {
-                if (!$diskPath || !file_exists($diskPath) || $certService->isDraftOutdated($sertifikat, $diskPath)) {
+                $addedToZip = false;
+                if ($diskPath && file_exists($diskPath)) {
+                    $addedToZip = $zip->addFile($diskPath, $entryZipPath);
+                } else {
+                    $didRender = true;
                     try {
                         $certService->generateAndStoreDraftPdf($sertifikat);
-                        $diskPath = $certService->getCertificateStoragePath($sertifikat);
+                        $newDiskPath = $certService->getCertificateStoragePath($sertifikat);
+                        if ($newDiskPath && file_exists($newDiskPath)) {
+                            $addedToZip = $zip->addFile($newDiskPath, $entryZipPath);
+                        } else {
+                            $pdfDom = $certService->renderPdf($sertifikat);
+                            $addedToZip = $zip->addFromString($entryZipPath, $pdfDom->output());
+                            unset($pdfDom);
+                        }
                     } catch (\Throwable $e) {
-                        // Fallback render on-the-fly di bawah
-                    }
-                }
-            }
-
-            if ($diskPath && file_exists($diskPath)) {
-                $zip->addFile($diskPath, $entryZipPath);
-            } else {
-                // Fallback render & simpan ke private disk sekaligus
-                try {
-                    $certService->generateAndStoreDraftPdf($sertifikat);
-                    $newDiskPath = $certService->getCertificateStoragePath($sertifikat);
-                    if ($newDiskPath && file_exists($newDiskPath)) {
-                        $zip->addFile($newDiskPath, $entryZipPath);
-                    } else {
                         $pdfDom = $certService->renderPdf($sertifikat);
-                        $zip->addFromString($entryZipPath, $pdfDom->output());
+                        $addedToZip = $zip->addFromString($entryZipPath, $pdfDom->output());
+                        unset($pdfDom);
                     }
-                } catch (\Throwable $e) {
-                    $pdfDom = $certService->renderPdf($sertifikat);
-                    $zip->addFromString($entryZipPath, $pdfDom->output());
+                }
+
+                if (!$addedToZip) {
+                    throw new \RuntimeException("Gagal menambahkan berkas {$entryZipPath} ke arsip ZIP.");
+                }
+
+                $zip->setCompressionName($entryZipPath, \ZipArchive::CM_STORE);
+                $totalExported++;
+                $exportedAllIds[] = $sertifikat->sertifikat_id;
+                if ($sertifikat->status_tte !== \App\Models\Sertifikat::STATUS_SIGNED) {
+                    $exportedPendingIds[] = $sertifikat->sertifikat_id;
+                }
+
+                if ($didRender) {
+                    $renderedCount++;
+                    if ($renderedCount % 5 === 0) {
+                        gc_collect_cycles();
+                    }
                 }
             }
 
-            // Update status state machine: exported_for_tte (jika belum berstatus signed)
-            if ($sertifikat->status_tte !== \App\Models\Sertifikat::STATUS_SIGNED) {
-                $sertifikat->update([
-                    'diekspor_tte_pada' => now(),
-                    'status_tte' => \App\Models\Sertifikat::STATUS_EXPORTED_FOR_TTE
-                ]);
-            } else {
-                $sertifikat->update(['diekspor_tte_pada' => now()]);
-            }
+            $closed = $zip->close();
+            $zipClosed = true;
 
-            $zip->setCompressionName($entryZipPath, \ZipArchive::CM_STORE);
-            $totalExported++;
+            if (!$closed || !file_exists($zipPath) || filesize($zipPath) === 0) {
+                throw new \RuntimeException('Gagal menyimpan berkas arsip ZIP pada server.');
+            }
+        } catch (\Throwable $e) {
+            if (!$zipClosed) {
+                try {
+                    @$zip->close();
+                } catch (\Throwable $ignored) {
+                    // ignore
+                }
+            }
+            if (file_exists($zipPath)) {
+                @unlink($zipPath);
+            }
+            throw $e;
         }
 
-        $zip->close();
+        // Mutasi status TTE dijalankan secara massal hanya setelah ZIP dipastikan utuh
+        $now = now();
+        if (!empty($exportedPendingIds)) {
+            \App\Models\Sertifikat::whereIn('sertifikat_id', $exportedPendingIds)->update([
+                'diekspor_tte_pada' => $now,
+                'status_tte' => \App\Models\Sertifikat::STATUS_EXPORTED_FOR_TTE,
+            ]);
+        }
+        $exportedSignedIds = array_values(array_diff($exportedAllIds, $exportedPendingIds));
+        if (!empty($exportedSignedIds)) {
+            \App\Models\Sertifikat::whereIn('sertifikat_id', $exportedSignedIds)->update([
+                'diekspor_tte_pada' => $now,
+            ]);
+        }
 
         return response()->download($zipPath, $zipFileName, [
             'Content-Type' => 'application/zip',

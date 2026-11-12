@@ -87,7 +87,7 @@ class TteCertificateAuditTest extends TestCase
         $this->assertEquals('199001012020121001.pdf', $filenameStandard);
 
         $filenameSigned = $certService->getCertificateFilename($sertifikat, true);
-        $this->assertEquals('199001012020121001_signed.pdf', $filenameSigned);
+        $this->assertEquals('199001012020121001_sign.pdf', $filenameSigned);
     }
 
     public function test_draft_generation_guard_does_not_overwrite_signed_status()

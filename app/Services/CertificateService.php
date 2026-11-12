@@ -311,9 +311,16 @@ class CertificateService
 
         // ================= TEMPLATE KHUSUS KURSUS KPK (2 HALAMAN) =================
         if ($isKpk) {
-            $moduls = $pembelajaran
-                ? $pembelajaran->moduls()->orderBy('urutan', 'asc')->orderBy('modul_id', 'asc')->get()
-                : collect();
+            if ($pembelajaran) {
+                $moduls = $pembelajaran->relationLoaded('moduls')
+                    ? $pembelajaran->moduls->sortBy([
+                        ['urutan', 'asc'],
+                        ['modul_id', 'asc'],
+                    ])->values()
+                    : $pembelajaran->moduls()->orderBy('urutan', 'asc')->orderBy('modul_id', 'asc')->get();
+            } else {
+                $moduls = collect();
+            }
 
             // Cek ketersediaan modul berbobot JP positif
             $hasPositiveJp = $moduls->contains(fn($m) => (float)($m->jp_modul ?? 0) > 0);
@@ -425,6 +432,7 @@ class CertificateService
         $sertifikat->loadMissing([
             'pendaftaran.pembelajaran.pembelajaranJp',
             'pendaftaran.pembelajaran.kategoriKursus',
+            'pendaftaran.pembelajaran.moduls',
             'pendaftaran.pengguna'
         ]);
 
@@ -435,7 +443,10 @@ class CertificateService
         $filename = $this->getCertificateFilename($sertifikat, true);
         $relativePath = "certificates/pembelajaran_{$pembelajaranId}/drafts/{$filename}";
 
-        Storage::disk('local')->put($relativePath, $pdf->output());
+        $pdfOutput = $pdf->output();
+        unset($pdf);
+        Storage::disk('local')->put($relativePath, $pdfOutput);
+        unset($pdfOutput);
 
         $sertifikat->draft_file_path = $relativePath;
         if ($sertifikat->status_tte !== Sertifikat::STATUS_SIGNED) {

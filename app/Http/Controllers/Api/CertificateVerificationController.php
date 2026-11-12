@@ -94,7 +94,8 @@ class CertificateVerificationController extends Controller
     public function riwayatValidasi(Request $request)
     {
         $query = ValidasiSertifikat::with(['sertifikat.pendaftaran.pembelajaran', 'sertifikat.pendaftaran.pengguna'])
-            ->orderBy('scanned_at', 'desc');
+            ->orderBy('scanned_at', 'desc')
+            ->orderBy('id', 'desc');
 
         if ($request->has('search') && !empty($request->search)) {
             $search = $request->search;
@@ -108,7 +109,7 @@ class CertificateVerificationController extends Controller
             });
         }
 
-        $perPage = $request->get('per_page', 15);
+        $perPage = max(1, min((int) $request->integer('per_page', 15), 100));
         $logs = $query->paginate($perPage);
 
         $totalValidasi = ValidasiSertifikat::count();
