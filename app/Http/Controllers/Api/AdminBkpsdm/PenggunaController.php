@@ -9,20 +9,58 @@ use Illuminate\Validation\Rule;
 class PenggunaController extends Controller
 {
     /**
+     * Terapkan filter peran yang konsisten dengan Pengguna::getRolesListAttribute()
+     * agar tidak memunculkan baris dengan kolom legacy `pengguna.peran` yang usang.
+     */
+    private function applyRoleFilter($query, array $roles): void
+    {
+        $query->where(function ($q) use ($roles) {
+            $q->whereHas('daftarPeran', function ($subQ) use ($roles) {
+                $subQ->whereIn('peran', $roles);
+            })->orWhere(function ($legacyQ) use ($roles) {
+                $legacyQ->whereDoesntHave('daftarPeran')
+                    ->where(function ($fallbackQ) use ($roles) {
+                        $fallbackQ->whereIn('peran', $roles);
+                        if (in_array('peserta', $roles, true)) {
+                            $fallbackQ->orWhereNull('peran')->orWhere('peran', '');
+                        }
+                    });
+            });
+        });
+    }
+
+    /**
      * Display a listing of the resource.
      */
     public function index(Request $request)
     {
         $query = \App\Models\Pengguna::with(['daftarPeran', 'adminKomunitas']);
 
-        if ($request->filled('peran')) {
-            $reqPeran = $request->peran;
-            $query->where(function($q) use ($reqPeran) {
-                $q->where('peran', $reqPeran)
-                  ->orWhereHas('daftarPeran', function($subQ) use ($reqPeran) {
-                      $subQ->where('peran', $reqPeran);
-                  });
-            });
+        $allowedRoles = ['root', 'admin_bkpsdm', 'admin_komunitas', 'peserta'];
+        $rawPeran = $request->input('peran');
+        $parsedRoles = [];
+        if (is_array($rawPeran)) {
+            $parsedRoles = $rawPeran;
+        } elseif (is_string($rawPeran) && trim($rawPeran) !== '') {
+            $parsedRoles = explode(',', $rawPeran);
+        }
+        $parsedRoles = array_values(array_unique(array_filter(
+            array_map(fn ($r) => is_string($r) ? trim($r) : '', $parsedRoles),
+            fn ($r) => $r !== ''
+        )));
+
+        if (!empty($parsedRoles)) {
+            $invalidRoles = array_diff($parsedRoles, $allowedRoles);
+            if (!empty($invalidRoles)) {
+                return response()->json([
+                    'message' => 'Parameter peran tidak valid.',
+                    'errors' => [
+                        'peran' => ['Peran harus berupa salah satu dari: ' . implode(', ', $allowedRoles)],
+                    ],
+                ], 422);
+            }
+
+            $this->applyRoleFilter($query, $parsedRoles);
         }
 
         if ($request->filled('search')) {
@@ -58,12 +96,13 @@ class PenggunaController extends Controller
         };
 
         // Ringkasan statistik untuk widget di frontend
+        $adminKomunitasStatsQuery = \App\Models\Pengguna::query();
+        $this->applyRoleFilter($adminKomunitasStatsQuery, ['admin_komunitas']);
+
         $stats = [
             'total' => \App\Models\Pengguna::count(),
             'aktif' => \App\Models\Pengguna::where('status', 'aktif')->count(),
-            'admin_komunitas' => \App\Models\Pengguna::where('peran', 'admin_komunitas')
-                ->orWhereHas('daftarPeran', fn($q) => $q->where('peran', 'admin_komunitas'))
-                ->count(),
+            'admin_komunitas' => $adminKomunitasStatsQuery->count(),
             'belum_aktivasi' => \App\Models\Pengguna::whereNull('kata_sandi_diatur_pada')->count(),
         ];
 
