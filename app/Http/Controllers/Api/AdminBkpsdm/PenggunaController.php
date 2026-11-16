@@ -91,7 +91,10 @@ class PenggunaController extends Controller
         $transformUser = function($u) {
             $data = $u->toArray();
             $data['roles'] = $u->roles_list;
-            $data['komunitas_id'] = $u->adminKomunitas?->komunitas_id;
+            $peranKomunitasId = $u->relationLoaded('daftarPeran')
+                ? $u->daftarPeran->where('peran', 'admin_komunitas')->first()?->komunitas_id
+                : null;
+            $data['komunitas_id'] = $u->adminKomunitas?->komunitas_id ?? $peranKomunitasId;
             return $data;
         };
 
@@ -217,7 +220,8 @@ class PenggunaController extends Controller
         $userData = $pengguna->toArray();
         $userData['roles'] = $pengguna->roles_list;
         $ak = \App\Models\AdminKomunitas::where('pengguna_id', $pengguna->pengguna_id)->first();
-        $userData['komunitas_id'] = $ak?->komunitas_id;
+        $peranKomunitasId = $pengguna->daftarPeran->where('peran', 'admin_komunitas')->first()?->komunitas_id;
+        $userData['komunitas_id'] = $ak?->komunitas_id ?? $peranKomunitasId;
 
         return response()->json([
             'message' => 'Detail Pengguna',
@@ -252,28 +256,47 @@ class PenggunaController extends Controller
             }
 
             if ($roles) {
+                $effectiveKomunitasId = $request->has('komunitas_id')
+                    ? $request->komunitas_id
+                    : (\App\Models\AdminKomunitas::where('pengguna_id', $pengguna->pengguna_id)->value('komunitas_id')
+                        ?? \App\Models\PenggunaPeran::where('pengguna_id', $pengguna->pengguna_id)->where('peran', 'admin_komunitas')->value('komunitas_id'));
+
                 // Perbarui tabel pivot pengguna_peran
                 \App\Models\PenggunaPeran::where('pengguna_id', $pengguna->pengguna_id)->delete();
                 foreach ($roles as $role) {
                     \App\Models\PenggunaPeran::create([
                         'pengguna_id' => $pengguna->pengguna_id,
                         'peran' => $role,
-                        'komunitas_id' => ($role === 'admin_komunitas') ? $request->komunitas_id : null,
+                        'komunitas_id' => ($role === 'admin_komunitas') ? $effectiveKomunitasId : null,
                     ]);
                 }
 
                 $pengguna->peran = $roles[0];
 
                 if (in_array('admin_komunitas', $roles, true)) {
-                    if ($request->has('komunitas_id') && $request->komunitas_id) {
-                        \App\Models\AdminKomunitas::updateOrCreate(
-                            ['pengguna_id' => $pengguna->pengguna_id],
-                            ['komunitas_id' => $request->komunitas_id]
-                        );
+                    if ($request->has('komunitas_id')) {
+                        \App\Models\AdminKomunitas::where('pengguna_id', $pengguna->pengguna_id)->delete();
+                        if ($request->komunitas_id) {
+                            \App\Models\AdminKomunitas::create([
+                                'pengguna_id' => $pengguna->pengguna_id,
+                                'komunitas_id' => $request->komunitas_id
+                            ]);
+                        }
                     }
                 } else {
                     \App\Models\AdminKomunitas::where('pengguna_id', $pengguna->pengguna_id)->delete();
                 }
+            } elseif ($request->has('komunitas_id') && $pengguna->adalahAdminKomunitas()) {
+                \App\Models\AdminKomunitas::where('pengguna_id', $pengguna->pengguna_id)->delete();
+                if ($request->komunitas_id) {
+                    \App\Models\AdminKomunitas::create([
+                        'pengguna_id' => $pengguna->pengguna_id,
+                        'komunitas_id' => $request->komunitas_id
+                    ]);
+                }
+                \App\Models\PenggunaPeran::where('pengguna_id', $pengguna->pengguna_id)
+                    ->where('peran', 'admin_komunitas')
+                    ->update(['komunitas_id' => $request->komunitas_id]);
             }
 
             if ($request->has('nama_lengkap')) {
@@ -328,10 +351,12 @@ class PenggunaController extends Controller
             \Illuminate\Support\Facades\Cache::forget('nip_blocked_sessions:' . $nipKey);
         }
 
-        $userData = $pengguna->fresh()->toArray();
-        $userData['roles'] = $pengguna->fresh()->roles_list;
+        $freshPengguna = $pengguna->fresh('daftarPeran');
+        $userData = $freshPengguna->toArray();
+        $userData['roles'] = $freshPengguna->roles_list;
         $ak = \App\Models\AdminKomunitas::where('pengguna_id', $pengguna->pengguna_id)->first();
-        $userData['komunitas_id'] = $ak?->komunitas_id;
+        $peranKomunitasId = $freshPengguna->daftarPeran->where('peran', 'admin_komunitas')->first()?->komunitas_id;
+        $userData['komunitas_id'] = $ak?->komunitas_id ?? $peranKomunitasId;
 
         \App\Services\LogAktivitasService::log([
             'module'       => 'MANAJEMEN_PENGGUNA',

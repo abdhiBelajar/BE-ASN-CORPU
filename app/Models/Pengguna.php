@@ -161,19 +161,35 @@ class Pengguna extends Authenticatable
 
     /**
      * ID semua komunitas yang boleh DIKELOLA admin ini.
-     * = komunitas pada tabel admin_komunitas + Komunitas Umum (jika punya peran admin_komunitas).
+     * Hanya komunitas yang secara eksplisit ditetapkan pada admin_komunitas atau pengguna_peran.
      */
     public function komunitasKelolaIds(): array
     {
-        $ids = \App\Models\AdminKomunitas::where('pengguna_id', $this->pengguna_id)
-            ->pluck('komunitas_id')->map(fn ($v) => (int) $v)->all();
-
-        if ($this->adalahAdminKomunitas()) {
-            $umumIds = \App\Models\Komunitas::query()->umum()->pluck('komunitas_id')->map(fn ($v) => (int) $v)->all();
-            $ids = array_merge($ids, $umumIds);
+        if (!$this->adalahAdminKomunitas()) {
+            return [];
         }
 
-        return array_values(array_unique($ids));
+        $ids = \App\Models\AdminKomunitas::where('pengguna_id', $this->pengguna_id)
+            ->pluck('komunitas_id')
+            ->map(fn ($v) => (int) $v)
+            ->all();
+
+        $peranIds = \App\Models\PenggunaPeran::where('pengguna_id', $this->pengguna_id)
+            ->where('peran', 'admin_komunitas')
+            ->whereNotNull('komunitas_id')
+            ->pluck('komunitas_id')
+            ->map(fn ($v) => (int) $v)
+            ->all();
+
+        $mergedIds = array_values(array_unique(array_filter(array_merge($ids, $peranIds), fn ($v) => $v > 0)));
+        if (empty($mergedIds)) {
+            return [];
+        }
+
+        return \App\Models\Komunitas::whereIn('komunitas_id', $mergedIds)
+            ->pluck('komunitas_id')
+            ->map(fn ($v) => (int) $v)
+            ->all();
     }
 
     /** Boleh mengelola komunitas ini? */
@@ -184,7 +200,7 @@ class Pengguna extends Authenticatable
 
     /**
      * Boleh mengelola pembelajaran ini?
-     * Semua jenis jabatan admin komunitas bisa mengelola dan membuat modul kursus di komunitas umum.
+     * Hanya admin komunitas yang ditetapkan sesuai komunitas pembelajaran yang dapat mengelola.
      * Bila config('komunitas.umum_hanya_pembuat') = true, dibatasi hanya perancang kursus.
      */
     public function bisaMengelolaPembelajaran(\App\Models\Pembelajaran $pembelajaran): bool

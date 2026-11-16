@@ -176,7 +176,13 @@ class PembelajaranController extends Controller
         $pembelajaran = \App\Models\Pembelajaran::findOrFail($id);
 
         if (!$user->bisaMengelolaPembelajaran($pembelajaran)) {
-            return response()->json(['message' => 'Akses ditolak.'], 403);
+            return response()->json(['message' => 'Akses ditolak: Anda tidak memiliki wewenang untuk mengedit pelatihan di komunitas ini.'], 403);
+        }
+
+        if ($request->filled('komunitas_id') && (int) $request->komunitas_id !== (int) $pembelajaran->komunitas_id) {
+            if (!$user->bisaMengelolaKomunitas($request->komunitas_id)) {
+                return response()->json(['message' => 'Akses ditolak: Anda tidak memiliki wewenang pada komunitas tujuan.'], 403);
+            }
         }
 
         $request->validate([
@@ -277,7 +283,13 @@ class PembelajaranController extends Controller
         $pembelajaran = \App\Models\Pembelajaran::findOrFail($id);
 
         if (!$user->bisaMengelolaPembelajaran($pembelajaran)) {
-            return response()->json(['message' => 'Akses ditolak.'], 403);
+            return response()->json(['message' => 'Akses ditolak: Anda tidak memiliki wewenang untuk mengedit pelatihan di komunitas ini.'], 403);
+        }
+
+        if ($request->filled('komunitas_id') && (int) $request->komunitas_id !== (int) $pembelajaran->komunitas_id) {
+            if (!$user->bisaMengelolaKomunitas($request->komunitas_id)) {
+                return response()->json(['message' => 'Akses ditolak: Anda tidak memiliki wewenang pada komunitas tujuan.'], 403);
+            }
         }
 
         \Illuminate\Support\Facades\DB::transaction(function () use ($pembelajaran) {
@@ -325,7 +337,13 @@ class PembelajaranController extends Controller
         $pembelajaran = \App\Models\Pembelajaran::findOrFail($id);
 
         if (!$user->bisaMengelolaPembelajaran($pembelajaran)) {
-            return response()->json(['message' => 'Akses ditolak.'], 403);
+            return response()->json(['message' => 'Akses ditolak: Anda tidak memiliki wewenang untuk mengedit pelatihan di komunitas ini.'], 403);
+        }
+
+        if ($request->filled('komunitas_id') && (int) $request->komunitas_id !== (int) $pembelajaran->komunitas_id) {
+            if (!$user->bisaMengelolaKomunitas($request->komunitas_id)) {
+                return response()->json(['message' => 'Akses ditolak: Anda tidak memiliki wewenang pada komunitas tujuan.'], 403);
+            }
         }
 
         if ($pembelajaran->surat_pernyataan_url) {
@@ -346,7 +364,13 @@ class PembelajaranController extends Controller
         $pembelajaran = \App\Models\Pembelajaran::findOrFail($id);
 
         if (!$user->bisaMengelolaPembelajaran($pembelajaran)) {
-            return response()->json(['message' => 'Akses ditolak.'], 403);
+            return response()->json(['message' => 'Akses ditolak: Anda tidak memiliki wewenang untuk mengedit pelatihan di komunitas ini.'], 403);
+        }
+
+        if ($request->filled('komunitas_id') && (int) $request->komunitas_id !== (int) $pembelajaran->komunitas_id) {
+            if (!$user->bisaMengelolaKomunitas($request->komunitas_id)) {
+                return response()->json(['message' => 'Akses ditolak: Anda tidak memiliki wewenang pada komunitas tujuan.'], 403);
+            }
         }
 
         if ($pembelajaran->status !== 'draft' && $pembelajaran->status !== 'menunggu_approval' && $pembelajaran->status !== 'ditolak') {
@@ -583,7 +607,7 @@ class PembelajaranController extends Controller
         $user = $request->user();
         $pembelajaran = \App\Models\Pembelajaran::findOrFail($id);
 
-        if (!$user->bisaMengelolaKomunitas($pembelajaran->komunitas_id)) {
+        if (!$user->bisaMengelolaPembelajaran($pembelajaran)) {
             return response()->json(['message' => 'Akses ditolak.'], 403);
         }
 
@@ -635,7 +659,7 @@ class PembelajaranController extends Controller
         $user = $request->user();
         $pembelajaran = \App\Models\Pembelajaran::findOrFail($id);
 
-        if (!$user->bisaMengelolaKomunitas($pembelajaran->komunitas_id)) {
+        if (!$user->bisaMengelolaPembelajaran($pembelajaran)) {
             return response()->json(['message' => 'Akses ditolak.'], 403);
         }
 
@@ -693,7 +717,7 @@ class PembelajaranController extends Controller
         $user = $request->user();
         $pembelajaran = \App\Models\Pembelajaran::findOrFail($id);
 
-        if (!$user->bisaMengelolaKomunitas($pembelajaran->komunitas_id)) {
+        if (!$user->bisaMengelolaPembelajaran($pembelajaran)) {
             return response()->json(['message' => 'Akses ditolak.'], 403);
         }
 

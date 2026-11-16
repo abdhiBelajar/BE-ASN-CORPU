@@ -67,7 +67,7 @@ class MateriController extends Controller
     {
         $modul = \App\Models\Modul::findOrFail($modul_id);
         
-        if (!$this->isPembelajaranAdmin($request->user(), $modul->pembelajaran_id)) {
+        if (!$modul || !$this->isPembelajaranAdmin($request->user(), $modul->pembelajaran_id)) {
             return response()->json(['message' => 'Akses ditolak.'], 403);
         }
 
@@ -243,7 +243,7 @@ class MateriController extends Controller
         $materi = \App\Models\Materi::findOrFail($id);
         $modul = \App\Models\Modul::find($materi->modul_id);
 
-        if (!$this->isPembelajaranAdmin($request->user(), $modul->pembelajaran_id)) {
+        if (!$modul || !$this->isPembelajaranAdmin($request->user(), $modul->pembelajaran_id)) {
             return response()->json(['message' => 'Akses ditolak.'], 403);
         }
 
@@ -258,7 +258,7 @@ class MateriController extends Controller
         $materi = \App\Models\Materi::findOrFail($id);
         $modul = \App\Models\Modul::find($materi->modul_id);
 
-        if (!$this->isPembelajaranAdmin($request->user(), $modul->pembelajaran_id)) {
+        if (!$modul || !$this->isPembelajaranAdmin($request->user(), $modul->pembelajaran_id)) {
             return response()->json(['message' => 'Akses ditolak.'], 403);
         }
 
@@ -469,7 +469,7 @@ class MateriController extends Controller
         $materi = \App\Models\Materi::findOrFail($id);
         $modul = \App\Models\Modul::find($materi->modul_id);
 
-        if (!$this->isPembelajaranAdmin($request->user(), $modul->pembelajaran_id)) {
+        if (!$modul || !$this->isPembelajaranAdmin($request->user(), $modul->pembelajaran_id)) {
             return response()->json(['message' => 'Akses ditolak.'], 403);
         }
 

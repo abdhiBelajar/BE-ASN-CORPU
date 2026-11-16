@@ -220,7 +220,7 @@ class DashboardController extends Controller
         $user = $request->user();
         $pendaftaran = PendaftaranPembelajaran::with(['pengguna', 'pembelajaran'])->findOrFail($pendaftaran_id);
 
-        if (!$user->bisaMengelolaKomunitas($pendaftaran->pembelajaran->komunitas_id)) {
+        if (!$pendaftaran->pembelajaran || !$user->bisaMengelolaPembelajaran($pendaftaran->pembelajaran)) {
             return response()->json(['message' => 'Akses ditolak.'], 403);
         }
 
@@ -253,7 +253,7 @@ class DashboardController extends Controller
         $user = $request->user();
         $pendaftaran = PendaftaranPembelajaran::with(['pengguna', 'pembelajaran'])->findOrFail($pendaftaran_id);
 
-        if (!$user->bisaMengelolaKomunitas($pendaftaran->pembelajaran->komunitas_id)) {
+        if (!$pendaftaran->pembelajaran || !$user->bisaMengelolaPembelajaran($pendaftaran->pembelajaran)) {
             return response()->json(['message' => 'Akses ditolak.'], 403);
         }
 

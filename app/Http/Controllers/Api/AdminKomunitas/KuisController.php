@@ -49,7 +49,7 @@ class KuisController extends Controller
     {
         $modul = \App\Models\Modul::findOrFail($modul_id);
         
-        if (!$this->isPembelajaranAdmin($request->user(), $modul->pembelajaran_id)) {
+        if (!$modul || !$this->isPembelajaranAdmin($request->user(), $modul->pembelajaran_id)) {
             return response()->json(['message' => 'Akses ditolak.'], 403);
         }
 
@@ -201,7 +201,7 @@ class KuisController extends Controller
         $kuis = \App\Models\Kuis::with('soalKuis')->findOrFail($id);
         $modul = \App\Models\Modul::find($kuis->modul_id);
 
-        if (!$this->isPembelajaranAdmin($request->user(), $modul->pembelajaran_id)) {
+        if (!$modul || !$this->isPembelajaranAdmin($request->user(), $modul->pembelajaran_id)) {
             return response()->json(['message' => 'Akses ditolak.'], 403);
         }
 
@@ -216,7 +216,7 @@ class KuisController extends Controller
         $kuis = \App\Models\Kuis::findOrFail($id);
         $modul = \App\Models\Modul::find($kuis->modul_id);
 
-        if (!$this->isPembelajaranAdmin($request->user(), $modul->pembelajaran_id)) {
+        if (!$modul || !$this->isPembelajaranAdmin($request->user(), $modul->pembelajaran_id)) {
             return response()->json(['message' => 'Akses ditolak.'], 403);
         }
 
@@ -336,7 +336,7 @@ class KuisController extends Controller
         $kuis = \App\Models\Kuis::findOrFail($id);
         $modul = \App\Models\Modul::find($kuis->modul_id);
 
-        if (!$this->isPembelajaranAdmin($request->user(), $modul->pembelajaran_id)) {
+        if (!$modul || !$this->isPembelajaranAdmin($request->user(), $modul->pembelajaran_id)) {
             return response()->json(['message' => 'Akses ditolak.'], 403);
         }
 

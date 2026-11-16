@@ -224,6 +224,59 @@ class KomunitasController extends Controller
     }
 
     /**
+     * Sinkronkan penunjukan nip_admin komunitas ke tabel pengguna_peran dan admin_komunitas.
+     */
+    protected function syncAdminKomunitas(\App\Models\Komunitas $komunitas, ?string $oldNipAdmin = null): void
+    {
+        $oldNip = $oldNipAdmin ? trim($oldNipAdmin) : null;
+        $newNip = $komunitas->nip_admin ? trim($komunitas->nip_admin) : null;
+
+        if ($oldNip && $oldNip !== $newNip) {
+            $oldUser = \App\Models\Pengguna::where('nip', $oldNip)->first();
+            if ($oldUser) {
+                \App\Models\AdminKomunitas::where('pengguna_id', $oldUser->pengguna_id)
+                    ->where('komunitas_id', $komunitas->komunitas_id)
+                    ->delete();
+
+                $remainingKomunitasId = \App\Models\AdminKomunitas::where('pengguna_id', $oldUser->pengguna_id)
+                    ->value('komunitas_id');
+
+                if ($remainingKomunitasId) {
+                    \App\Models\PenggunaPeran::where('pengguna_id', $oldUser->pengguna_id)
+                        ->where('peran', 'admin_komunitas')
+                        ->update(['komunitas_id' => $remainingKomunitasId]);
+                } else {
+                    \App\Models\PenggunaPeran::where('pengguna_id', $oldUser->pengguna_id)
+                        ->where('peran', 'admin_komunitas')
+                        ->where('komunitas_id', $komunitas->komunitas_id)
+                        ->delete();
+                }
+            }
+        }
+
+        if ($newNip && $komunitas->status === 'aktif') {
+            $adminUser = \App\Models\Pengguna::where('nip', $newNip)->first();
+            if ($adminUser) {
+                \App\Models\PenggunaPeran::updateOrCreate(
+                    [
+                        'pengguna_id' => $adminUser->pengguna_id,
+                        'peran' => 'admin_komunitas',
+                    ],
+                    [
+                        'komunitas_id' => $komunitas->komunitas_id,
+                    ]
+                );
+
+                \App\Models\AdminKomunitas::where('pengguna_id', $adminUser->pengguna_id)->delete();
+                \App\Models\AdminKomunitas::create([
+                    'pengguna_id' => $adminUser->pengguna_id,
+                    'komunitas_id' => $komunitas->komunitas_id,
+                ]);
+            }
+        }
+    }
+
+    /**
      * Store a newly created resource in storage.
      */
     public function store(Request $request)
@@ -237,6 +290,7 @@ class KomunitasController extends Controller
             'nama_admin' => 'nullable|string|max:100',
             'nip_admin' => 'nullable|string|max:20',
             'jumlah_anggota' => 'nullable|integer|min:0',
+            'status' => 'nullable|in:menunggu_persetujuan,aktif,nonaktif,ditolak',
             'thumbnail' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
         ], [
             'thumbnail.max' => 'Ukuran thumbnail tidak boleh lebih dari 2MB.',
@@ -261,8 +315,10 @@ class KomunitasController extends Controller
             'rumpun_jabatan' => $rumpunJabatan,
             'thumbnail' => $thumbnailPath,
             'dibuat_oleh_pengguna_id' => $request->user()->pengguna_id,
-            'status' => 'aktif'
+            'status' => $request->input('status', 'aktif')
         ]);
+
+        $this->syncAdminKomunitas($komunitas);
 
         return response()->json([
             'message' => 'Komunitas berhasil dibuat',
@@ -334,7 +390,9 @@ class KomunitasController extends Controller
             $data['thumbnail'] = $request->file('thumbnail')->store('thumbnails/komunitas', 'public');
         }
 
+        $oldNipAdmin = $komunitas->nip_admin;
         $komunitas->update($data);
+        $this->syncAdminKomunitas($komunitas->fresh(), $oldNipAdmin);
 
         return response()->json([
             'message' => 'Komunitas berhasil diupdate',
@@ -357,22 +415,7 @@ class KomunitasController extends Controller
                 'disetujui_oleh_pengguna_id' => $request->user()->pengguna_id
             ]);
 
-            // Jika ada NIP Admin, sinkronkan peran admin_komunitas
-            if (!empty($komunitas->nip_admin)) {
-                $adminUser = \App\Models\Pengguna::where('nip', $komunitas->nip_admin)->first();
-                if ($adminUser) {
-                    \App\Models\PenggunaPeran::firstOrCreate([
-                        'pengguna_id' => $adminUser->pengguna_id,
-                        'peran' => 'admin_komunitas',
-                        'komunitas_id' => $komunitas->komunitas_id
-                    ]);
-
-                    \App\Models\AdminKomunitas::firstOrCreate([
-                        'pengguna_id' => $adminUser->pengguna_id,
-                        'komunitas_id' => $komunitas->komunitas_id
-                    ]);
-                }
-            }
+            $this->syncAdminKomunitas($komunitas->fresh());
         });
 
         if (class_exists(\App\Services\LogAktivitasService::class)) {
