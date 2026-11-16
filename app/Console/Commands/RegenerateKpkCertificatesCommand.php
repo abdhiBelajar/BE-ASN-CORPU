@@ -28,6 +28,8 @@ class RegenerateKpkCertificatesCommand extends Command
         $this->info('=== REGENERASI DRAFT SERTIFIKAT KPK KE TEMPLATE BARU 2 HALAMAN ===');
         $this->line('');
 
+        CertificateService::clearAssetCache();
+
         $courseId = $this->option('course-id');
         $includeSigned = (bool) $this->option('include-signed');
         $dryRun = (bool) $this->option('dry-run');

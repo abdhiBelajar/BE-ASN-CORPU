@@ -36,6 +36,53 @@ class CertificateService
     protected static ?string $cachedKpkPage2Bg = null;
 
     /**
+     * Bersihkan static in-memory cache untuk aset gambar
+     */
+    public static function clearAssetCache(): void
+    {
+        self::$cachedBg = null;
+        self::$cachedTtd = null;
+        self::$cachedKpkLogo = null;
+        self::$cachedKpkPage1Bg = null;
+        self::$cachedKpkPage2Bg = null;
+    }
+
+    /**
+     * Memastikan berkas JPEG teroptimasi tersedia.
+     * Jika belum ada namun berkas PNG sumber ada, lakukan konversi/kompresi otomatis dengan GD.
+     */
+    public static function ensureOptimizedJpeg(string $pngPath, string $jpgPath, int $targetW = 2100, int $targetH = 1485, int $quality = 80): string
+    {
+        if (file_exists($jpgPath) && filesize($jpgPath) > 0) {
+            return $jpgPath;
+        }
+
+        if (file_exists($pngPath) && extension_loaded('gd')) {
+            try {
+                $img = @imagecreatefrompng($pngPath);
+                if ($img) {
+                    $origW = imagesx($img);
+                    $origH = imagesy($img);
+                    $targetImg = imagecreatetruecolor($targetW, $targetH);
+                    $white = imagecolorallocate($targetImg, 255, 255, 255);
+                    imagefilledrectangle($targetImg, 0, 0, $targetW, $targetH, $white);
+                    imagecopyresampled($targetImg, $img, 0, 0, 0, 0, $targetW, $targetH, $origW, $origH);
+                    imagejpeg($targetImg, $jpgPath, $quality);
+                    imagedestroy($img);
+                    imagedestroy($targetImg);
+                    if (file_exists($jpgPath) && filesize($jpgPath) > 0) {
+                        return $jpgPath;
+                    }
+                }
+            } catch (\Throwable $e) {
+                // Abaikan jika gagal dan gunakan fallback
+            }
+        }
+
+        return file_exists($jpgPath) ? $jpgPath : $pngPath;
+    }
+
+    /**
      * Generate nomor sertifikat resmi dinas yang dijamin unik dan bebas race condition:
      * Format: 800/{NOMOR URUT}/{ANGKA ROMAWI BULAN}/BKPSDM/{TAHUN}
      * Menjamin 1 orang menyelesaikan 2 atau lebih pelatihan akan selalu mendapatkan nomor sertifikat yang berbeda dan berurutan.
@@ -161,10 +208,9 @@ class CertificateService
         }
 
         // Prioritaskan file JPEG yang sudah dikompresi efisien
-        $path = public_path('template_kpk_page1.jpg');
-        if (!file_exists($path)) {
-            $path = public_path('template_kpk_page1.png');
-        }
+        $jpgPath = public_path('template_kpk_page1.jpg');
+        $pngPath = public_path('template_kpk_page1.png');
+        $path = self::ensureOptimizedJpeg($pngPath, $jpgPath, 2100, 1485, 80);
 
         if (file_exists($path)) {
             $mime = str_ends_with($path, '.png') ? 'image/png' : 'image/jpeg';
@@ -185,10 +231,9 @@ class CertificateService
         }
 
         // Prioritaskan file JPEG yang sudah dikompresi efisien
-        $path = public_path('template_kpk_page2.jpg');
-        if (!file_exists($path)) {
-            $path = public_path('template_kpk_page2.png');
-        }
+        $jpgPath = public_path('template_kpk_page2.jpg');
+        $pngPath = public_path('template_kpk_page2.png');
+        $path = self::ensureOptimizedJpeg($pngPath, $jpgPath, 2100, 1485, 80);
 
         if (file_exists($path)) {
             $mime = str_ends_with($path, '.png') ? 'image/png' : 'image/jpeg';
@@ -209,13 +254,12 @@ class CertificateService
         }
 
         // Prioritaskan file JPEG yang sudah dikompresi efisien
-        $path = public_path('template_sertifikat_bg.jpg');
-        if (!file_exists($path)) {
-            $path = public_path('template_sertifikat_pristine_bg.png');
+        $jpgPath = public_path('template_sertifikat_bg.jpg');
+        $pngPath = public_path('template_sertifikat_pristine_bg.png');
+        if (!file_exists($pngPath)) {
+            $pngPath = public_path('template_sertifikat_clean.png');
         }
-        if (!file_exists($path)) {
-            $path = public_path('template_sertifikat_clean.png');
-        }
+        $path = self::ensureOptimizedJpeg($pngPath, $jpgPath, 2100, 1485, 80);
 
         if (file_exists($path)) {
             $mime = str_ends_with($path, '.png') ? 'image/png' : 'image/jpeg';
@@ -508,8 +552,8 @@ class CertificateService
     /**
      * Memeriksa apakah berkas draft di storage private perlu diregenerasi:
      * 1. Berkas fisik tidak ada atau berukuran 0
-     * 2. Berkas draft masih berukuran template lama yang belum terkompresi (> 1.2 MB)
-     * 3. Berkas draft dibuat sebelum pembaruan template blade sertifikat (filemtime template > filemtime draft)
+     * 2. Berkas draft masih berukuran template lama yang belum terkompresi (> 400 KB)
+     * 3. Berkas draft dibuat sebelum pembaruan template blade sertifikat atau aset gambar (filemtime > filemtime draft)
      */
     public function isDraftOutdated(Sertifikat $sertifikat, ?string $diskPath = null): bool
     {
@@ -522,7 +566,8 @@ class CertificateService
             return true;
         }
 
-        if (filesize($diskPath) > 1200000) {
+        // Target kompresi sertifikat: <= 400 KB (400.000 bytes)
+        if (filesize($diskPath) > 400000) {
             return true;
         }
 
@@ -532,6 +577,11 @@ class CertificateService
         $templatePath = resource_path("views/{$templateView}");
 
         if (file_exists($templatePath) && filemtime($templatePath) > filemtime($diskPath)) {
+            return true;
+        }
+
+        $bgJpgPath = $isKpk ? public_path('template_kpk_page1.jpg') : public_path('template_sertifikat_bg.jpg');
+        if (file_exists($bgJpgPath) && filemtime($bgJpgPath) > filemtime($diskPath)) {
             return true;
         }
 
