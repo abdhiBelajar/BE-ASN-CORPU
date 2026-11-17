@@ -147,7 +147,7 @@ class LogAktivitasController extends Controller
             fputcsv($handle, [
                 'ID Log', 'Waktu (WITA)', 'NIP', 'Nama Pengguna', 'Peran',
                 'Unit Kerja', 'Modul', 'Aksi', 'Status', 'Tingkat (Severity)',
-                'Deskripsi Kejadian', 'IP Address', 'User Agent'
+                'Deskripsi Kejadian', 'User Agent'
             ]);
 
             // Streaming data per-chunk 500 baris agar tidak memori leak
@@ -167,7 +167,6 @@ class LogAktivitasController extends Controller
                             $log->status,
                             $log->severity,
                             $log->description,
-                            $log->ip_address,
                             $log->user_agent,
                         ]);
                     }

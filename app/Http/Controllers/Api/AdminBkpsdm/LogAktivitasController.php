@@ -117,7 +117,6 @@ class LogAktivitasController extends Controller
                 'Status',
                 'Tingkat (Severity)',
                 'Deskripsi Aktivitas',
-                'IP Address',
                 'Metode',
                 'URL'
             ]);
@@ -138,7 +137,6 @@ class LogAktivitasController extends Controller
                             strtoupper($log->status),
                             strtoupper($log->severity),
                             $log->description,
-                            $log->ip_address ?? '-',
                             $log->method ?? '-',
                             $log->url ?? '-',
                         ]);

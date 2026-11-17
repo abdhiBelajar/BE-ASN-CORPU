@@ -41,7 +41,6 @@ class LogAktivitas extends Model
                 $sub->where('nama_pengguna', 'like', "%{$search}%")
                     ->orWhere('nip', 'like', "%{$search}%")
                     ->orWhere('description', 'like', "%{$search}%")
-                    ->orWhere('ip_address', 'like', "%{$search}%")
                     ->orWhere('module', 'like', "%{$search}%");
             });
         });

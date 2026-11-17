@@ -55,7 +55,6 @@ class LogAktivitasService
                 
                 'method'        => $request ? $request->method() : ($data['method'] ?? null),
                 'url'           => $request ? $request->fullUrl() : ($data['url'] ?? null),
-                'ip_address'    => $request ? self::getClientIp() : ($data['ip_address'] ?? null),
                 'user_agent'    => $request ? substr($request->userAgent() ?? '', 0, 500) : ($data['user_agent'] ?? null),
                 
                 'old_data'      => isset($data['old_data']) ? self::maskSensitiveData($data['old_data']) : null,
@@ -116,15 +115,5 @@ class LogAktivitasService
         }
 
         return $masked;
-    }
-
-    /**
-     * Dapatkan IP asli klien (support reverse proxy / Cloudflare)
-     */
-    protected static function getClientIp(): ?string
-    {
-        return request()->header('CF-Connecting-IP')
-            ?: request()->header('X-Forwarded-For')
-            ?: request()->ip();
     }
 }
