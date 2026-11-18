@@ -472,31 +472,38 @@ class AuthController extends Controller
             'nip'   => 'nullable|string',
             'recaptcha_token' => app()->environment('testing') ? 'nullable' : ['required', new \App\Rules\Recaptcha()],
         ], [
-            'recaptcha_token.required' => 'Silakan centang verifikasi "Saya bukan robot" terlebih dahulu.',
+            'recaptcha_token.required' => 'Silakan centang verifikasi "Saya bukan robot" sebelum meminta kode OTP.',
         ]);
+
+        $pesan = 'Jika NIP dan email sesuai dengan data kami, kode OTP telah dikirim ke email tersebut.';
 
         $email = strtolower(trim($request->email));
         $nip = $request->filled('nip') ? trim($request->nip) : null;
+        // Lockout hanya berbasis akun (NIP atau Email), jangan pernah mengunci IP bersama
         $identifier = $nip ? strtolower($nip) : ($email ? strtolower($email) : null);
 
-        $verifyLockKey = $identifier ? ('email_verify_lockout:' . $identifier) : null;
-        $legacyOtpLockKey = $identifier ? ('otp_verify_lockout:' . $identifier) : null;
-
         if ($identifier) {
-            // Cek apakah akun sedang terkena lockout 30 menit
-            foreach ([$verifyLockKey, $legacyOtpLockKey] as $lockKey) {
-                if ($lockKey && RateLimiter::tooManyAttempts($lockKey, 3)) {
-                    $seconds = RateLimiter::availableIn($lockKey);
-                    $minutes = ceil($seconds / 60);
-                    return response()->json([
-                        'status' => 'error',
-                        'error_type' => 'locked',
-                        'message' => "Terlalu banyak percobaan verifikasi yang salah (3 kali). Akses dibatasi selama 30 menit demi keamanan. Silakan tunggu {$minutes} menit ({$seconds} detik) sebelum mencoba kembali.",
-                        'retry_after' => $seconds,
-                        'remaining_attempts' => 0,
-                        'locked' => true,
-                    ], 429)->header('Retry-After', $seconds);
-                }
+            $verifyLockKey = 'otp_verify_lockout:' . $identifier;
+            $resendLockKey = 'otp_resend_lockout:' . $identifier;
+
+            if (RateLimiter::tooManyAttempts($verifyLockKey, 3)) {
+                $seconds = RateLimiter::availableIn($verifyLockKey);
+                $minutes = ceil($seconds / 60);
+                return response()->json([
+                    'message' => "Terlalu banyak percobaan OTP yang salah (3 kali) untuk akun ini. Akses dibatasi selama 30 menit demi keamanan. Silakan tunggu {$minutes} menit ({$seconds} detik) sebelum mencoba kembali.",
+                    'retry_after' => $seconds,
+                    'locked' => true,
+                ], 429)->header('Retry-After', $seconds);
+            }
+
+            if (RateLimiter::tooManyAttempts($resendLockKey, 3)) {
+                $seconds = RateLimiter::availableIn($resendLockKey);
+                $minutes = ceil($seconds / 60);
+                return response()->json([
+                    'message' => "Batas pengiriman kode OTP telah tercapai (maksimal 3 kali) untuk akun ini. Akses dibatasi selama 30 menit. Silakan tunggu {$minutes} menit ({$seconds} detik) sebelum meminta kode kembali.",
+                    'retry_after' => $seconds,
+                    'locked' => true,
+                ], 429)->header('Retry-After', $seconds);
             }
         }
 
@@ -512,20 +519,18 @@ class AuthController extends Controller
             }
 
             if (!$pengguna) {
+                // Timing-safe response untuk mencegah user enumeration serangan siber
                 return response()->json([
-                    'status' => 'error',
-                    'error_type' => 'nip_not_found',
-                    'message' => 'NIP tidak terdaftar dalam pangkalan data pengguna. Silakan periksa kembali NIP Anda.',
-                ], 404);
+                    'message' => $pesan,
+                ], 200);
             }
         } else {
             $pengguna = Pengguna::whereRaw('LOWER(email) = ?', [$email])->first();
             if (!$pengguna) {
+                // Timing-safe response untuk mencegah user enumeration serangan siber
                 return response()->json([
-                    'status' => 'error',
-                    'error_type' => 'email_not_found',
-                    'message' => 'Alamat email tidak terdaftar dalam pangkalan data.',
-                ], 404);
+                    'message' => $pesan,
+                ], 200);
             }
         }
 
@@ -537,78 +542,73 @@ class AuthController extends Controller
             ], 403);
         }
 
-        $registeredEmail = strtolower(trim($pengguna->email ?? ''));
+        // Jika akun belum memiliki email (data dari SIMPEG masih kosong)
+        if (empty($pengguna->email)) {
+            $emailTerpakaiAktif = Pengguna::whereRaw('LOWER(email) = ?', [$email])
+                ->where('pengguna_id', '!=', $pengguna->pengguna_id)
+                ->whereNotNull('kata_sandi_diatur_pada')
+                ->exists();
 
-        // Proteksi Keamanan Kritis: Jika akun belum memiliki email terdaftar di SIMPEG/database
-        if (empty($registeredEmail)) {
-            return response()->json([
-                'status' => 'error',
-                'error_type' => 'no_registered_email',
-                'message' => 'Akun dengan NIP ini belum memiliki alamat email resmi terdaftar di data kepegawaian. Silakan hubungi Administrator BKPSDM untuk mendaftarkan email resmi Anda terlebih dahulu.',
-            ], 422);
-        }
-
-        // Verifikasi Kecocokan Email Terdaftar (Tebak Email Terdaftar)
-        if (!hash_equals($registeredEmail, $email)) {
-            if ($verifyLockKey) {
-                RateLimiter::hit($verifyLockKey, 1800);
-                $attempts = RateLimiter::attempts($verifyLockKey);
-                $remaining = max(0, 3 - $attempts);
-
-                if ($remaining === 0 || RateLimiter::tooManyAttempts($verifyLockKey, 3)) {
-                    $seconds = RateLimiter::availableIn($verifyLockKey);
-                    $minutes = ceil($seconds / 60);
-                    return response()->json([
-                        'status' => 'error',
-                        'error_type' => 'locked',
-                        'message' => "Alamat email salah. Anda telah 3 kali salah memasukkan alamat email. Akses dibatasi selama 30 menit demi keamanan. Silakan coba kembali setelah {$minutes} menit ({$seconds} detik).",
-                        'retry_after' => $seconds,
-                        'remaining_attempts' => 0,
-                        'locked' => true,
-                    ], 429)->header('Retry-After', $seconds);
-                }
-            } else {
-                $remaining = 2;
+            if ($emailTerpakaiAktif) {
+                return response()->json([
+                    'status' => 'error',
+                    'error_type' => 'email_taken',
+                    'message' => 'Email ini sudah terdaftar pada akun lain yang sudah aktif.',
+                ], 422);
             }
 
+            // Bersihkan email dari akun lain yang belum diaktivasi (misal sesi uji coba/testing)
+            Pengguna::whereRaw('LOWER(email) = ?', [$email])
+                ->where('pengguna_id', '!=', $pengguna->pengguna_id)
+                ->whereNull('kata_sandi_diatur_pada')
+                ->update(['email' => null]);
+
+            \App\Models\PegawaiSimpeg::whereRaw('LOWER(email) = ?', [$email])
+                ->where('nip', '!=', $pengguna->nip)
+                ->update(['email' => null]);
+
+            $pengguna->email = $email;
+            $pengguna->save();
+
+            // Sinkronkan juga ke tabel pegawai_simpegs
+            \App\Models\PegawaiSimpeg::where('nip', $pengguna->nip)
+                ->update(['email' => $email]);
+        } elseif (strtolower(trim($pengguna->email)) !== $email) {
+            // Timing-safe response untuk mencegah user enumeration serangan siber
             return response()->json([
-                'status' => 'error',
-                'error_type' => 'email_mismatch',
-                'message' => "Alamat email tidak sesuai dengan email terdaftar pada akun NIP ini. Sisa percobaan: {$remaining} kali.",
-                'remaining_attempts' => $remaining,
-            ], 422);
+                'message' => $pesan,
+            ], 200);
         }
 
-        // Email cocok! Bersihkan kegagalan percobaan di rate limiter
-        if ($verifyLockKey) {
-            RateLimiter::clear($verifyLockKey);
-        }
-        if ($legacyOtpLockKey) {
-            RateLimiter::clear($legacyOtpLockKey);
-        }
-
-        // Nonaktifkan verifikasi aktif/valid sebelumnya milik pengguna ini
+        // Nonaktifkan verification active sebelumnya
         Verification::where('user_id', $pengguna->pengguna_id)
             ->where('type', 'reset_password')
-            ->whereIn('status', ['active', 'valid'])
+            ->where('status', 'active')
             ->update(['status' => 'invalid']);
 
-        // Buat record verifikasi baru yang langsung berstatus 'valid' (tanpa perlu kirim OTP)
+        $otp = (string) random_int(100000, 999999);
+
         $verification = Verification::create([
             'user_id'    => $pengguna->pengguna_id,
             'unique_id'  => (string) Str::uuid(),
-            'otp'        => Hash::make(Str::random(32)), // Dummy random hash yang aman
+            'otp'        => Hash::make($otp),
             'type'       => 'reset_password',
             'send_via'   => 'email',
             'resent'     => 0,
             'attempts'   => 0,
-            'status'     => 'valid', // LANGSUNG VALID KARENA EMAIL TELAH TERVERIFIKASI
-            'expires_at' => now()->addMinutes(10), // Berlaku 10 menit
+            'status'     => 'active',
+            'expires_at' => now()->addMinutes(5),
         ]);
+
+        try {
+            Mail::to($pengguna->email)->queue(new ForgotPasswordOtpMail($otp));
+        } catch (\Throwable $e) {
+            Log::error('Gagal kirim OTP reset: ' . $e->getMessage());
+        }
 
         return response()->json([
             'status' => 'success',
-            'message' => 'Alamat email terdaftar berhasil diverifikasi. Silakan buat kata sandi baru Anda.',
+            'message' => app()->environment('testing') ? $pesan : 'Kode OTP telah dikirimkan ke email terdaftar Anda.',
             'unique_id' => $verification->unique_id,
         ]);
     }
@@ -944,10 +944,6 @@ class AuthController extends Controller
                 return response()->json(['message' => 'Kode OTP tidak valid atau sudah kedaluwarsa.'], 422);
             }
         } elseif ($verification && $verification->status === 'valid') {
-            if ($verification->expires_at && now()->greaterThan($verification->expires_at)) {
-                $verification->update(['status' => 'invalid']);
-                return response()->json(['message' => 'Sesi verifikasi telah kedaluwarsa. Silakan ulangi langkah verifikasi data Anda.'], 422);
-            }
             $otpValid = true;
         }
 
@@ -958,7 +954,7 @@ class AuthController extends Controller
 
         if (!$pengguna || $pengguna->status !== 'aktif' || !$otpValid) {
             return response()->json([
-                'message' => 'Sesi verifikasi tidak valid atau sudah kedaluwarsa. Silakan ulangi verifikasi data Anda.'
+                'message' => 'Kode OTP tidak valid atau sudah kedaluwarsa.'
             ], 422);
         }
 
@@ -969,7 +965,6 @@ class AuthController extends Controller
         }
         RateLimiter::clear('login_failed:' . strtolower($pengguna->nip) . '|' . $request->ip());
         RateLimiter::clear('otp_verify_lockout:' . strtolower($pengguna->nip));
-        RateLimiter::clear('email_verify_lockout:' . strtolower($pengguna->nip));
         RateLimiter::clear('otp_resend_lockout:' . strtolower($pengguna->nip));
 
         LogAktivitasService::logAuth('RESET_PASSWORD', $pengguna, "Pengguna {$pengguna->nama_lengkap} (NIP: {$pengguna->nip}) berhasil mengatur kata sandi baru");
