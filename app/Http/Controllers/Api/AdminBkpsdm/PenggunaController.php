@@ -354,6 +354,7 @@ class PenggunaController extends Controller
         $freshPengguna = $pengguna->fresh('daftarPeran');
         $userData = $freshPengguna->toArray();
         $userData['roles'] = $freshPengguna->roles_list;
+
         $ak = \App\Models\AdminKomunitas::where('pengguna_id', $pengguna->pengguna_id)->first();
         $peranKomunitasId = $freshPengguna->daftarPeran->where('peran', 'admin_komunitas')->first()?->komunitas_id;
         $userData['komunitas_id'] = $ak?->komunitas_id ?? $peranKomunitasId;
@@ -391,19 +392,6 @@ class PenggunaController extends Controller
         $pengguna = \App\Models\Pengguna::findOrFail($id);
         $pengguna->acakKataSandi()->save();
         $pengguna->tokens()->delete();
-
-        $nipKey = strtolower($pengguna->nip);
-        $blockedSessions = \Illuminate\Support\Facades\Cache::get('nip_blocked_sessions:' . $nipKey, []);
-        foreach ($blockedSessions as $devId) {
-            \Illuminate\Support\Facades\Cache::forget('forgot_password_session_blocked:' . $devId);
-            \Illuminate\Support\Facades\Cache::forget('forgot_password_session_attempts:' . $devId);
-            \Illuminate\Support\Facades\RateLimiter::clear('forgot_password_session_cooldown:' . $devId);
-            \Illuminate\Support\Facades\RateLimiter::clear('login_blocked_device:' . $devId);
-        }
-        \Illuminate\Support\Facades\Cache::forget('nip_blocked_sessions:' . $nipKey);
-        \Illuminate\Support\Facades\RateLimiter::clear('login_failed_account:' . $nipKey);
-        \Illuminate\Support\Facades\RateLimiter::clear('email_verify_lockout:' . $nipKey);
-        \Illuminate\Support\Facades\RateLimiter::clear('otp_verify_lockout:' . $nipKey);
 
         \App\Services\LogAktivitasService::log([
             'module'       => 'MANAJEMEN_PENGGUNA',
