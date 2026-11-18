@@ -301,7 +301,10 @@ class KomunitasController extends Controller
 
         $thumbnailPath = null;
         if ($request->hasFile('thumbnail')) {
-            $thumbnailPath = $request->file('thumbnail')->store('thumbnails/komunitas', 'public');
+            $thumbnailPath = \App\Services\ImageService::storeAndConvertToWebp(
+                $request->file('thumbnail'),
+                'thumbnails/komunitas'
+            );
         }
 
         $komunitas = \App\Models\Komunitas::create([
@@ -387,7 +390,10 @@ class KomunitasController extends Controller
             if ($komunitas->thumbnail && \Illuminate\Support\Facades\Storage::disk('public')->exists($komunitas->thumbnail)) {
                 \Illuminate\Support\Facades\Storage::disk('public')->delete($komunitas->thumbnail);
             }
-            $data['thumbnail'] = $request->file('thumbnail')->store('thumbnails/komunitas', 'public');
+            $data['thumbnail'] = \App\Services\ImageService::storeAndConvertToWebp(
+                $request->file('thumbnail'),
+                'thumbnails/komunitas'
+            );
         }
 
         $oldNipAdmin = $komunitas->nip_admin;

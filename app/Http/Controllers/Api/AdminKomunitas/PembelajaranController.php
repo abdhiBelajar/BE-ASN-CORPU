@@ -101,7 +101,10 @@ class PembelajaranController extends Controller
 
         $thumbnailPath = null;
         if ($request->hasFile('thumbnail')) {
-            $thumbnailPath = $request->file('thumbnail')->store('thumbnails/pembelajaran', 'public');
+            $thumbnailPath = \App\Services\ImageService::storeAndConvertToWebp(
+                $request->file('thumbnail'),
+                'thumbnails/pembelajaran'
+            );
         }
 
         $kategoriId = $request->kategori_id;
@@ -266,7 +269,10 @@ class PembelajaranController extends Controller
             if ($pembelajaran->thumbnail && \Illuminate\Support\Facades\Storage::disk('public')->exists($pembelajaran->thumbnail)) {
                 \Illuminate\Support\Facades\Storage::disk('public')->delete($pembelajaran->thumbnail);
             }
-            $updateData['thumbnail'] = $request->file('thumbnail')->store('thumbnails/pembelajaran', 'public');
+            $updateData['thumbnail'] = \App\Services\ImageService::storeAndConvertToWebp(
+                $request->file('thumbnail'),
+                'thumbnails/pembelajaran'
+            );
         }
 
         $pembelajaran->update($updateData);

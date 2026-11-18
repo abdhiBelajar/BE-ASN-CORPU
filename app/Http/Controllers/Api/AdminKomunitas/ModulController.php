@@ -78,7 +78,10 @@ class ModulController extends Controller
 
         $thumbnailPath = null;
         if ($request->hasFile('thumbnail')) {
-            $thumbnailPath = $request->file('thumbnail')->store('thumbnails/modul', 'public');
+            $thumbnailPath = \App\Services\ImageService::storeAndConvertToWebp(
+                $request->file('thumbnail'),
+                'thumbnails/modul'
+            );
         }
 
         $jpModul = $request->filled('jp_modul') ? (float)$request->jp_modul : 0;
@@ -182,7 +185,10 @@ class ModulController extends Controller
             if ($modul->thumbnail && \Illuminate\Support\Facades\Storage::disk('public')->exists($modul->thumbnail)) {
                 \Illuminate\Support\Facades\Storage::disk('public')->delete($modul->thumbnail);
             }
-            $updateData['thumbnail'] = $request->file('thumbnail')->store('thumbnails/modul', 'public');
+            $updateData['thumbnail'] = \App\Services\ImageService::storeAndConvertToWebp(
+                $request->file('thumbnail'),
+                'thumbnails/modul'
+            );
         }
 
         $modul->update($updateData);

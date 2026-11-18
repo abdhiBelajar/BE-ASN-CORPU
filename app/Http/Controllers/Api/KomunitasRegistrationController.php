@@ -181,7 +181,10 @@ class KomunitasRegistrationController extends Controller
 
         $thumbnailPath = null;
         if ($request->hasFile('thumbnail')) {
-            $thumbnailPath = $request->file('thumbnail')->store('thumbnails/komunitas', 'public');
+            $thumbnailPath = \App\Services\ImageService::storeAndConvertToWebp(
+                $request->file('thumbnail'),
+                'thumbnails/komunitas'
+            );
         }
 
         $userId = $request->user('sanctum')?->pengguna_id;
