@@ -286,44 +286,221 @@ class AuthController extends Controller
 
     public function changePasswordRequestOtp(Request $request)
     {
+        $request->validate([
+            'email' => 'required|email:rfc',
+        ], [
+            'email.required' => 'Alamat email wajib diisi.',
+            'email.email'    => 'Format alamat email tidak valid.',
+        ]);
+
         $pengguna = $request->user();
 
+        // 1. Pastikan akun pengguna memiliki alamat email resmi terdaftar di database
         if (empty($pengguna->email)) {
             return response()->json([
-                'message' => 'Akun belum memiliki email resmi terdaftar. Silakan hubungi administrator BKPSDM.'
+                'status'     => 'error',
+                'error_type' => 'email_not_registered',
+                'message'    => 'Akun Anda belum memiliki alamat email resmi yang terdaftar. Silakan hubungi administrator BKPSDM.'
             ], 400);
         }
 
-        // Batalkan verifikasi active sebelumnya
+        // 2. Validasi kesesuaian email: Email input harus sama persis dengan email akun yang sedang login
+        $inputEmail = strtolower(trim((string) $request->email));
+        $registeredEmail = strtolower(trim((string) $pengguna->email));
+
+        if ($inputEmail !== $registeredEmail) {
+            LogAktivitasService::log([
+                'module'      => 'KEAMANAN',
+                'action'      => 'GANTI_PASSWORD_EMAIL_MISMATCH',
+                'status'      => 'gagal',
+                'severity'    => 'warning',
+                'nip'         => $pengguna->nip,
+                'description' => "Percobaan ganti password ditolak: Email input ({$inputEmail}) tidak cocok dengan email akun ({$registeredEmail})",
+            ]);
+
+            return response()->json([
+                'status'     => 'error',
+                'error_type' => 'email_mismatch',
+                'message'    => 'Alamat email yang Anda masukkan tidak sesuai dengan email yang terdaftar pada akun Anda. Permintaan OTP ditolak.'
+            ], 422);
+        }
+
+        // 3. Rate limiting: Jeda minimal 60 detik sebelum dapat meminta OTP kembali (cooldown)
+        $cooldownKey = 'change_pwd_cooldown:' . $pengguna->pengguna_id;
+        if (RateLimiter::tooManyAttempts($cooldownKey, 1)) {
+            $seconds = RateLimiter::availableIn($cooldownKey);
+            return response()->json([
+                'status'      => 'error',
+                'error_type'  => 'rate_limit_cooldown',
+                'message'     => "Mohon tunggu {$seconds} detik sebelum meminta kode OTP kembali.",
+                'retry_after' => $seconds,
+            ], 429)->header('Retry-After', $seconds);
+        }
+
+        // 4. Rate limiting: Maksimal 3 kali permintaan OTP dalam periode 15 menit per akun
+        $reqLimitKey = 'change_pwd_req_account:' . $pengguna->pengguna_id;
+        if (RateLimiter::tooManyAttempts($reqLimitKey, 3)) {
+            $seconds = RateLimiter::availableIn($reqLimitKey);
+            $minutes = ceil($seconds / 60);
+            return response()->json([
+                'status'      => 'error',
+                'error_type'  => 'rate_limit_exceeded',
+                'message'     => "Batas permintaan kode OTP telah tercapai (maksimal 3 kali dalam 15 menit). Silakan coba lagi dalam {$minutes} menit ({$seconds} detik).",
+                'retry_after' => $seconds,
+            ], 429)->header('Retry-After', $seconds);
+        }
+
+        // 5. Rate limiting lapisan IP: Maksimal 10 permintaan per 15 menit per alamat IP
+        $reqIpKey = 'change_pwd_req_ip:' . $request->ip();
+        if (RateLimiter::tooManyAttempts($reqIpKey, 10)) {
+            $seconds = RateLimiter::availableIn($reqIpKey);
+            $minutes = ceil($seconds / 60);
+            return response()->json([
+                'status'      => 'error',
+                'error_type'  => 'rate_limit_ip_exceeded',
+                'message'     => "Terlalu banyak permintaan OTP dari jaringan ini. Silakan coba lagi dalam {$minutes} menit.",
+                'retry_after' => $seconds,
+            ], 429)->header('Retry-After', $seconds);
+        }
+
+        // 6. Batalkan seluruh sesi verifikasi aktif/valid sebelumnya milik pengguna ini
         Verification::where('user_id', $pengguna->pengguna_id)
-            ->where('type', 'reset_password')
-            ->where('status', 'active')
+            ->whereIn('type', ['change_password', 'reset_password'])
+            ->whereIn('status', ['active', 'valid'])
             ->update(['status' => 'invalid']);
 
+        // 7. Generate kode OTP 6 digit menggunakan CSPRNG
         $otp = (string) random_int(100000, 999999);
+
+        // 8. Simpan OTP dalam bentuk hash (bukan plaintext), berlaku 5 menit, terikat pada user_id
+        // Gunakan 'reset_password' agar kompatibel penuh dengan ENUM skema database yang sudah ada tanpa truncation error
         $verification = Verification::create([
-            'user_id'   => $pengguna->pengguna_id,
-            'unique_id' => (string) Str::uuid(),
-            'otp'       => Hash::make($otp),
-            'type'      => 'reset_password',
-            'send_via'  => 'email',
-            'resent'    => 0,
-            'attempts'  => 0,
-            'status'    => 'active',
+            'user_id'    => $pengguna->pengguna_id,
+            'unique_id'  => (string) Str::uuid(),
+            'otp'        => Hash::make($otp),
+            'type'       => 'reset_password',
+            'send_via'   => 'email',
+            'resent'     => 0,
+            'attempts'   => 0,
+            'status'     => 'active',
             'expires_at' => now()->addMinutes(5),
         ]);
 
+        // 9. Kirim OTP HANYA ke email terdaftar di database ($pengguna->email), bukan input mentah
         try {
             Mail::to($pengguna->email)->queue(new ForgotPasswordOtpMail($otp));
         } catch (\Throwable $e) {
             Log::error('Gagal kirim email OTP ubah password: ' . $e->getMessage());
             return response()->json([
+                'status'  => 'error',
                 'message' => 'Gagal mengirim email OTP. Silakan coba beberapa saat lagi.'
             ], 500);
         }
 
+        // 10. Catat hit ke rate limiter HANYA setelah OTP berhasil dibuat dan dikirimkan
+        RateLimiter::hit($cooldownKey, 60);    // Cooldown 60 detik
+        RateLimiter::hit($reqLimitKey, 900);  // 15 menit per akun
+        RateLimiter::hit($reqIpKey, 900);     // 15 menit per IP
+
         return response()->json([
-            'message' => 'Kode OTP telah dikirim ke email terdaftar Anda.',
+            'status'    => 'success',
+            'message'   => 'Kode OTP 6 digit telah dikirimkan ke email terdaftar Anda. Kode berlaku selama 5 menit.',
+            'unique_id' => $verification->unique_id,
+        ]);
+    }
+
+    public function changePasswordVerifyOtp(Request $request)
+    {
+        $pengguna = $request->user();
+
+        $request->validate([
+            'otp'       => 'required|digits:6',
+            'unique_id' => 'nullable|string',
+        ], [
+            'otp.required' => 'Kode OTP wajib diisi.',
+            'otp.digits'   => 'Kode OTP harus berupa 6 digit angka.',
+        ]);
+
+        // Cek lockout percobaan verifikasi (maksimal 5 kali salah)
+        $verifyLockKey = 'change_pwd_verify_lockout:' . $pengguna->pengguna_id;
+        if (RateLimiter::tooManyAttempts($verifyLockKey, 5)) {
+            $seconds = RateLimiter::availableIn($verifyLockKey);
+            $minutes = ceil($seconds / 60);
+            return response()->json([
+                'status'      => 'error',
+                'error_type'  => 'verify_lockout',
+                'message'     => "Akses verifikasi dibatasi sementara karena 5 kali percobaan yang salah. Silakan tunggu {$minutes} menit ({$seconds} detik).",
+                'retry_after' => $seconds,
+            ], 429)->header('Retry-After', $seconds);
+        }
+
+        $verificationQuery = Verification::where('user_id', $pengguna->pengguna_id)
+            ->whereIn('type', ['change_password', 'reset_password']);
+
+        if ($request->filled('unique_id')) {
+            $verificationQuery->where('unique_id', $request->unique_id);
+        }
+
+        $verification = $verificationQuery->latest()->first();
+
+        if (!$verification || $verification->status !== 'active') {
+            RateLimiter::hit($verifyLockKey, 900);
+            return response()->json([
+                'status'  => 'error',
+                'message' => 'Kode OTP tidak valid atau belum diminta. Silakan minta kode OTP baru.',
+            ], 422);
+        }
+
+        if ($verification->expires_at && now()->greaterThan($verification->expires_at)) {
+            $verification->update(['status' => 'invalid']);
+            RateLimiter::hit($verifyLockKey, 900);
+            return response()->json([
+                'status'     => 'error',
+                'error_type' => 'otp_expired',
+                'message'    => 'Kode OTP sudah kedaluwarsa (masa berlaku 5 menit). Silakan minta kode OTP baru.',
+            ], 422);
+        }
+
+        if ($verification->attempts >= 5) {
+            $verification->update(['status' => 'invalid']);
+            RateLimiter::hit($verifyLockKey, 900);
+            return response()->json([
+                'status'     => 'error',
+                'error_type' => 'attempts_exceeded',
+                'message'    => 'Batas 5 kali percobaan verifikasi yang salah telah tercapai. Kode OTP dinonaktifkan.',
+            ], 422);
+        }
+
+        if (!Hash::check($request->otp, $verification->otp)) {
+            $verification->increment('attempts');
+            RateLimiter::hit($verifyLockKey, 900);
+            $remaining = max(0, 5 - $verification->attempts);
+
+            if ($verification->attempts >= 5) {
+                $verification->update(['status' => 'invalid']);
+                return response()->json([
+                    'status'             => 'error',
+                    'error_type'         => 'attempts_exceeded',
+                    'message'            => 'Kode OTP salah. Batas 5 kali percobaan tercapai. Kode OTP dinonaktifkan demi keamanan. Silakan minta kode baru.',
+                    'remaining_attempts' => 0,
+                ], 422);
+            }
+
+            return response()->json([
+                'status'             => 'error',
+                'error_type'         => 'otp_incorrect',
+                'message'            => "Kode OTP yang Anda masukkan salah. Sisa kesempatan mencoba: {$remaining} kali.",
+                'remaining_attempts' => $remaining,
+            ], 422);
+        }
+
+        // Tandai sebagai valid (terverifikasi dan siap untuk ubah kata sandi)
+        $verification->update(['status' => 'valid']);
+        RateLimiter::clear($verifyLockKey);
+
+        return response()->json([
+            'status'    => 'success',
+            'message'   => 'Kode OTP berhasil diverifikasi. Silakan masukkan kata sandi baru Anda.',
             'unique_id' => $verification->unique_id,
         ]);
     }
@@ -332,69 +509,145 @@ class AuthController extends Controller
     {
         $pengguna = $request->user();
 
+        // 1. Validasi input kata sandi dan OTP
         $request->validate([
-            'otp' => 'required|digits:6',
-            'password_sebelumnya' => 'required|string',
-            'password_baru' => Pengguna::aturanKataSandi($pengguna->nip),
+            'otp'                        => 'required_without:unique_id|nullable|digits:6',
+            'unique_id'                  => 'nullable|string',
+            'password_sebelumnya'        => 'required|string',
+            'password_baru'              => Pengguna::aturanKataSandi($pengguna->nip),
+            'password_baru_confirmation' => 'required|string',
+        ], [
+            'password_sebelumnya.required'        => 'Password saat ini wajib diisi.',
+            'password_baru_confirmation.required' => 'Konfirmasi password baru wajib diisi.',
+            'otp.digits'                          => 'Kode OTP harus berupa 6 digit angka.',
         ]);
 
-        // Validasi password lama
+        // 2. Cek lockout percobaan verifikasi (maksimal 5 kali salah)
+        $verifyLockKey = 'change_pwd_verify_lockout:' . $pengguna->pengguna_id;
+        if (RateLimiter::tooManyAttempts($verifyLockKey, 5)) {
+            $seconds = RateLimiter::availableIn($verifyLockKey);
+            $minutes = ceil($seconds / 60);
+            return response()->json([
+                'status'      => 'error',
+                'error_type'  => 'verify_lockout',
+                'message'     => "Akses verifikasi dibatasi sementara karena 5 kali percobaan yang salah. Silakan tunggu {$minutes} menit ({$seconds} detik).",
+                'retry_after' => $seconds,
+            ], 429)->header('Retry-After', $seconds);
+        }
+
+        // 3. Validasi kesesuaian password saat ini
         if (!Hash::check($request->password_sebelumnya, $pengguna->kata_sandi_hash)) {
             return response()->json([
-                'message' => 'Password sebelumnya tidak sesuai.'
+                'status'     => 'error',
+                'error_type' => 'current_password_mismatch',
+                'message'    => 'Password saat ini tidak sesuai. Silakan periksa kembali password Anda.',
             ], 400);
         }
 
-        $verification = Verification::where('user_id', $pengguna->pengguna_id)
-            ->where('type', 'reset_password')
-            ->where('status', 'active')
-            ->latest()
-            ->first();
+        // 4. Cari record verifikasi yang relevan
+        $verificationQuery = Verification::where('user_id', $pengguna->pengguna_id)
+            ->whereIn('type', ['change_password', 'reset_password']);
 
-        if (!$verification) {
+        if ($request->filled('unique_id')) {
+            $verificationQuery->where('unique_id', $request->unique_id);
+        }
+
+        $verification = $verificationQuery->latest()->first();
+
+        // 5. Cek keberadaan dan status OTP (harus 'active' atau 'valid')
+        if (!$verification || !in_array($verification->status, ['active', 'valid'], true)) {
+            RateLimiter::hit($verifyLockKey, 900);
             return response()->json([
-                'message' => 'Kode OTP tidak valid atau sudah kedaluwarsa.'
+                'status'     => 'error',
+                'error_type' => 'otp_invalid',
+                'message'    => 'Kode OTP tidak valid, sudah digunakan, atau belum diminta. Silakan minta kode OTP baru.',
             ], 422);
         }
 
+        // 6. Cek masa berlaku OTP (maksimal 5 menit)
         if ($verification->expires_at && now()->greaterThan($verification->expires_at)) {
             $verification->update(['status' => 'invalid']);
+            RateLimiter::hit($verifyLockKey, 900);
             return response()->json([
-                'message' => 'Kode OTP tidak valid atau sudah kedaluwarsa.'
+                'status'     => 'error',
+                'error_type' => 'otp_expired',
+                'message'    => 'Kode OTP sudah kedaluwarsa (masa berlaku 5 menit). Silakan minta kode OTP baru.',
             ], 422);
         }
 
+        // 7. Cek batas maksimal percobaan verifikasi yang salah
         if ($verification->attempts >= 5) {
             $verification->update(['status' => 'invalid']);
+            RateLimiter::hit($verifyLockKey, 900);
             return response()->json([
-                'message' => 'Kode OTP tidak valid atau sudah kedaluwarsa.'
+                'status'     => 'error',
+                'error_type' => 'attempts_exceeded',
+                'message'    => 'Batas 5 kali percobaan verifikasi yang salah telah tercapai. Kode OTP dinonaktifkan.',
             ], 422);
         }
 
-        $verification->increment('attempts');
+        // 8. Jika status masih 'active', cocokkan kode OTP
+        if ($verification->status === 'active') {
+            if (!$request->filled('otp')) {
+                return response()->json([
+                    'status'  => 'error',
+                    'message' => 'Kode OTP wajib diisi.',
+                ], 422);
+            }
 
-        if (!Hash::check($request->otp, $verification->otp)) {
-            return response()->json([
-                'message' => 'Kode OTP tidak valid atau sudah kedaluwarsa.'
-            ], 422);
+            if (!Hash::check($request->otp, $verification->otp)) {
+                $verification->increment('attempts');
+                RateLimiter::hit($verifyLockKey, 900);
+                $remaining = max(0, 5 - $verification->attempts);
+
+                if ($verification->attempts >= 5) {
+                    $verification->update(['status' => 'invalid']);
+                    return response()->json([
+                        'status'             => 'error',
+                        'error_type'         => 'attempts_exceeded',
+                        'message'            => 'Kode OTP salah. Batas 5 kali percobaan tercapai. Kode OTP dinonaktifkan demi keamanan. Silakan minta kode baru.',
+                        'remaining_attempts' => 0,
+                    ], 422);
+                }
+
+                return response()->json([
+                    'status'             => 'error',
+                    'error_type'         => 'otp_incorrect',
+                    'message'            => "Kode OTP yang Anda masukkan salah. Sisa kesempatan mencoba: {$remaining} kali.",
+                    'remaining_attempts' => $remaining,
+                ], 422);
+            }
         }
 
+        // 9. Validasi: Password baru tidak boleh sama dengan password sebelumnya
         if (Hash::check($request->password_baru, $pengguna->kata_sandi_hash)) {
             return response()->json([
-                'message' => 'Password baru tidak boleh sama dengan password sebelumnya.'
+                'status'     => 'error',
+                'error_type' => 'same_password',
+                'message'    => 'Password baru tidak boleh sama dengan password sebelumnya.',
             ], 400);
         }
 
+        // 10. Jaminan single-use OTP: Tandai status sebagai 'used' agar tidak dapat dipakai kembali
         $verification->update(['status' => 'used']);
+
+        // 11. Simpan password baru menggunakan hashing aman
         $pengguna->setKataSandiPengguna($request->password_baru)->save();
 
-        // Hapus token lain selain sesi aktif
+        // 12. Reset rate limiter verifikasi setelah berhasil
+        RateLimiter::clear($verifyLockKey);
+
+        // 13. Invalidasi seluruh sesi / token Sanctum lain milik pengguna
         $currentTokenId = $pengguna->currentAccessToken()?->id;
         if ($currentTokenId) {
             $pengguna->tokens()->where('id', '!=', $currentTokenId)->delete();
         }
 
+        // 14. Log aktivitas keamanan
+        LogAktivitasService::logAuth('CHANGE_PASSWORD', $pengguna, "Pengguna {$pengguna->nama_lengkap} (NIP: {$pengguna->nip}) berhasil memperbarui kata sandi melalui verifikasi OTP");
+
         return response()->json([
+            'status'  => 'success',
             'message' => 'Password berhasil diubah.'
         ]);
     }

@@ -14,6 +14,24 @@ class PenggunaPeran extends Model
 
     protected $guarded = [];
 
+    protected static function booted(): void
+    {
+        static::saving(function ($peran) {
+            if ($peran->peran === 'root') {
+                $nip = null;
+                if ($peran->relationLoaded('pengguna') && $peran->pengguna) {
+                    $nip = $peran->pengguna->nip;
+                } else {
+                    $nip = Pengguna::where('pengguna_id', $peran->pengguna_id)->value('nip');
+                }
+
+                if (strtolower(trim((string) $nip)) !== 'root') {
+                    throw new \DomainException("Pelanggaran Keamanan: Peran 'root' di tabel pivot dilindungi dan hanya dapat dialokasikan untuk akun sistem dengan NIP root.");
+                }
+            }
+        });
+    }
+
     public function pengguna()
     {
         return $this->belongsTo(Pengguna::class, 'pengguna_id', 'pengguna_id');

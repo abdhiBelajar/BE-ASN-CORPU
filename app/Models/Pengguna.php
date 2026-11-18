@@ -23,6 +23,21 @@ class Pengguna extends Authenticatable
 
     protected $guarded = [];
 
+    protected static function booted(): void
+    {
+        static::saving(function ($pengguna) {
+            // Pengguna non-root tidak boleh diubah/dibuat memiliki peran root
+            if ($pengguna->peran === 'root' && strtolower(trim((string) $pengguna->nip)) !== 'root') {
+                throw new \DomainException("Pelanggaran Keamanan: Peran 'root' dilindungi dan hanya dapat dialokasikan untuk akun sistem dengan NIP root.");
+            }
+
+            // NIP dari akun root dilindungi dan tidak boleh diubah
+            if ($pengguna->exists && strtolower(trim((string) $pengguna->getOriginal('nip'))) === 'root' && strtolower(trim((string) $pengguna->nip)) !== 'root') {
+                throw new \DomainException("Pelanggaran Keamanan: NIP akun 'root' dilindungi dan tidak dapat diubah.");
+            }
+        });
+    }
+
     protected $casts = [
         'kata_sandi_diatur_pada' => 'datetime',
     ];

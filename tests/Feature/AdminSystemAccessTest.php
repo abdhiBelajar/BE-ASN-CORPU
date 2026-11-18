@@ -68,12 +68,6 @@ class AdminSystemAccessTest extends TestCase
             ['komunitas_id' => null]
         );
 
-        // Sekalipun ada manipulasi memasukkan 'root' ke pivot untuk non-root NIP, model memfilternya
-        PenggunaPeran::updateOrCreate(
-            ['pengguna_id' => $user->pengguna_id, 'peran' => 'root'],
-            ['komunitas_id' => null]
-        );
-
         $token = $user->createToken('test_token')->plainTextToken;
 
         $response = $this->withHeader('Authorization', 'Bearer ' . $token)
@@ -85,6 +79,46 @@ class AdminSystemAccessTest extends TestCase
             ->assertJson([
                 'status' => 'error',
             ]);
+    }
+
+    public function test_cannot_assign_root_role_to_non_root_user_in_pengguna_model(): void
+    {
+        $user = Pengguna::updateOrCreate(
+            ['nip' => '198701012010011099'],
+            [
+                'nama_lengkap' => 'Non Root User Test',
+                'email' => 'nonroot.test@bulelengkab.go.id',
+                'kata_sandi_hash' => Hash::make('PasswordValid123!'),
+                'kata_sandi_diatur_pada' => now(),
+                'peran' => 'peserta',
+                'status' => 'aktif',
+            ]
+        );
+
+        $this->expectException(\DomainException::class);
+        $user->peran = 'root';
+        $user->save();
+    }
+
+    public function test_cannot_assign_root_role_to_non_root_user_in_pengguna_peran_pivot(): void
+    {
+        $user = Pengguna::updateOrCreate(
+            ['nip' => '198701012010011098'],
+            [
+                'nama_lengkap' => 'Non Root User Pivot Test',
+                'email' => 'nonroot.pivot.test@bulelengkab.go.id',
+                'kata_sandi_hash' => Hash::make('PasswordValid123!'),
+                'kata_sandi_diatur_pada' => now(),
+                'peran' => 'peserta',
+                'status' => 'aktif',
+            ]
+        );
+
+        $this->expectException(\DomainException::class);
+        PenggunaPeran::create([
+            'pengguna_id' => $user->pengguna_id,
+            'peran' => 'root',
+        ]);
     }
 
     public function test_root_user_can_switch_to_root_role(): void

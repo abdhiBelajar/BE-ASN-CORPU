@@ -47,8 +47,9 @@ Route::get('/pegawai/lookup', [\App\Http\Controllers\Api\PegawaiLookupController
 
 Route::middleware(['auth:sanctum', 'account_active'])->group(function () {
     Route::get('/me', [AuthController::class, 'me']);
-    Route::post('/change-password/request-otp', [AuthController::class, 'changePasswordRequestOtp'])->middleware('throttle:6,1');
-    Route::post('/change-password/verify', [AuthController::class, 'changePasswordVerify'])->middleware('throttle:6,1');
+    Route::post('/change-password/request-otp', [AuthController::class, 'changePasswordRequestOtp'])->middleware('throttle:10,1');
+    Route::post('/change-password/verify-otp', [AuthController::class, 'changePasswordVerifyOtp'])->middleware('throttle:10,1');
+    Route::post('/change-password/verify', [AuthController::class, 'changePasswordVerify'])->middleware('throttle:10,1');
     Route::post('/switch-role', [AuthController::class, 'switchRole']);
     Route::post('/logout', [AuthController::class, 'logout']);
 
