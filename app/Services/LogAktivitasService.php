@@ -116,4 +116,32 @@ class LogAktivitasService
 
         return $masked;
     }
+
+    /**
+     * Menghapus log aktivitas secara bertahap untuk mencegah database lock dan kehabisan memori.
+     */
+    public static function pruneLogs(\DateTimeInterface $cutoffDate, int $batchSize = 1000): int
+    {
+        $totalDeleted = 0;
+        $batchSize = max(10, min(5000, $batchSize));
+
+        do {
+            $ids = LogAktivitas::where('dibuat_pada', '<', $cutoffDate)
+                ->limit($batchSize)
+                ->pluck('log_id');
+
+            if ($ids->isEmpty()) {
+                break;
+            }
+
+            $deleted = LogAktivitas::whereIn('log_id', $ids)->delete();
+            $totalDeleted += $deleted;
+
+            if ($deleted >= $batchSize) {
+                usleep(10000);
+            }
+        } while ($deleted >= $batchSize);
+
+        return $totalDeleted;
+    }
 }

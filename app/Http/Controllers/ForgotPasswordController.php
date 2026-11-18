@@ -80,6 +80,14 @@ class ForgotPasswordController extends Controller
             return back()->with('error', $errMsg)->withCookie($deviceCookie);
         }
 
+        if (strtolower((string) $user->nip) === 'root' || $user->peran === 'root') {
+            $errMsg = 'Akun Admin Sistem (Root) dilindungi dan tidak dapat di-reset melalui fitur publik.';
+            if ($request->wantsJson()) {
+                return response()->json(['status' => 'error', 'message' => $errMsg], 403)->withCookie($deviceCookie);
+            }
+            return back()->with('error', $errMsg)->withCookie($deviceCookie);
+        }
+
         // 1. Cek status blokir sesi / cookie terlebih dahulu
         $blockedSessionKey = 'forgot_password_session_blocked:' . $cleanDeviceId;
         if (\Illuminate\Support\Facades\Cache::get($blockedSessionKey)) {
@@ -502,6 +510,13 @@ class ForgotPasswordController extends Controller
                 return response()->json(['message' => 'Pengguna tidak ditemukan.'], 404);
             }
             abort(404);
+        }
+
+        if (strtolower((string) $user->nip) === 'root' || $user->peran === 'root') {
+            if ($request->wantsJson()) {
+                return response()->json(['message' => 'Akun Admin Sistem (Root) dilindungi dan tidak dapat di-reset melalui fitur publik.'], 403);
+            }
+            abort(403);
         }
 
         $passwordRule = Pengguna::aturanKataSandi($user->nip);

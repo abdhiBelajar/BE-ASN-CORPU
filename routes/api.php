@@ -27,7 +27,7 @@ Route::post('/reset-password', [AuthController::class, 'resetPassword'])->middle
 // Verifikasi Sertifikat Publik (Bisa diakses tanpa login saat QR Code discan)
 Route::get('/sertifikat/validasi/{code}', [\App\Http\Controllers\Api\CertificateVerificationController::class, 'verify'])
     ->where('code', '.*')
-    ->middleware('throttle:60,1');
+    ->middleware('throttle:certificate-verify');
 
 // Kategori Kursus Publik (Katalog & Filter Pengguna)
 Route::get('/kategori-kursus', [KategoriKursusController::class, 'index']);

@@ -74,6 +74,8 @@ Thumbs.db
 # ===============================
 /database/seeders/*
 !/database/seeders/.gitkeep
+!/database/seeders/DatabaseSeeder.php
+!/database/seeders/AdminSystemSeeder.php
 !/database/seeders/AdminBkpsdmSeeder.php
 
 # ===============================

@@ -188,7 +188,7 @@ class LogAktivitasController extends Controller
         $days = (int) $request->days;
         $cutoffDate = now()->subDays($days);
 
-        $deletedCount = LogAktivitas::where('dibuat_pada', '<', $cutoffDate)->delete();
+        $deletedCount = LogAktivitasService::pruneLogs($cutoffDate);
 
         // Catat aktivitas pruning
         LogAktivitasService::log([

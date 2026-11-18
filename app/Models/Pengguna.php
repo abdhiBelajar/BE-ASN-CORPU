@@ -128,6 +128,15 @@ class Pengguna extends Authenticatable
         if (empty($roles)) {
             $roles = ['peserta'];
         }
+
+        // Pengguna non-root tidak boleh memiliki peran root
+        if (strtolower((string) $this->nip) !== 'root') {
+            $roles = array_diff($roles, ['root']);
+            if (empty($roles)) {
+                $roles = ['peserta'];
+            }
+        }
+
         return array_values(array_unique($roles));
     }
 
@@ -150,7 +159,7 @@ class Pengguna extends Authenticatable
     /** Apakah pengguna ini punya peran root (Admin System). */
     public function adalahRoot(): bool
     {
-        return in_array('root', $this->roles_list, true);
+        return strtolower((string) $this->nip) === 'root' && in_array('root', $this->roles_list, true);
     }
 
     /** Apakah pengguna ini punya peran admin_komunitas (pada tabel pivot ATAU kolom lama). */

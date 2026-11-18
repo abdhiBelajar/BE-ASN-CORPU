@@ -236,6 +236,15 @@ class AuthController extends Controller
 
         $user = $request->user();
         $targetRole = $request->target_role;
+
+        // Hanya akun root resmi yang diizinkan beralih ke peran root
+        if ($targetRole === 'root' && strtolower((string) $user->nip) !== 'root') {
+            return response()->json([
+                'status'  => 'error',
+                'message' => 'Akses ditolak: Peran Admin Sistem (Root) hanya dapat diakses melalui kredensial resmi Admin Sistem.'
+            ], 403);
+        }
+
         $allowedRoles = $user->roles_list;
 
         if (!in_array($targetRole, $allowedRoles, true)) {
@@ -428,6 +437,14 @@ class AuthController extends Controller
             ], 404);
         }
 
+        if (strtolower((string) $pengguna->nip) === 'root' || $pengguna->peran === 'root') {
+            return response()->json([
+                'status' => 'error',
+                'error_type' => 'forbidden',
+                'message' => 'Akun Admin Sistem (Root) dilindungi dan tidak dapat di-reset melalui fitur publik.',
+            ], 403);
+        }
+
         if ($pengguna->status !== 'aktif') {
             return response()->json([
                 'status' => 'error',
@@ -517,6 +534,14 @@ class AuthController extends Controller
                     'message' => 'Alamat email tidak terdaftar dalam pangkalan data.',
                 ], 404)->withCookie($deviceCookie);
             }
+        }
+
+        if (strtolower((string) $pengguna->nip) === 'root' || $pengguna->peran === 'root') {
+            return response()->json([
+                'status' => 'error',
+                'error_type' => 'forbidden',
+                'message' => 'Akun Admin Sistem (Root) dilindungi dan tidak dapat di-reset melalui fitur publik.',
+            ], 403)->withCookie($deviceCookie);
         }
 
         // 1. Cek status blokir sesi / cookie terlebih dahulu
@@ -699,6 +724,9 @@ class AuthController extends Controller
         }
 
         $userNip = $verification?->user?->nip ?? ($nip ? trim($nip) : null);
+        if (($userNip && strtolower($userNip) === 'root') || ($verification?->user?->peran === 'root') || ($pengguna?->peran === 'root')) {
+            return response()->json(['message' => 'Akun Admin Sistem (Root) dilindungi dan tidak dapat di-reset melalui fitur publik.'], 403);
+        }
         $identifier = $userNip ? strtolower($userNip) : null;
         $verifyLockKey = $identifier ? ('otp_verify_lockout:' . $identifier) : null;
 
@@ -813,6 +841,9 @@ class AuthController extends Controller
         }
 
         $userNip = $verification?->user?->nip ?? ($nip ? trim($nip) : null);
+        if (($userNip && strtolower($userNip) === 'root') || ($verification?->user?->peran === 'root') || ($pengguna?->peran === 'root')) {
+            return response()->json(['message' => 'Akun Admin Sistem (Root) dilindungi dan tidak dapat di-reset melalui fitur publik.'], 403);
+        }
         $identifier = $userNip ? strtolower($userNip) : null;
         $verifyLockKey = $identifier ? ('otp_verify_lockout:' . $identifier) : null;
         $resendLockKey = $identifier ? ('otp_resend_lockout:' . $identifier) : null;
@@ -971,6 +1002,10 @@ class AuthController extends Controller
                     ->latest()
                     ->first();
             }
+        }
+
+        if ($pengguna && (strtolower((string) $pengguna->nip) === 'root' || $pengguna->peran === 'root')) {
+            return response()->json(['message' => 'Akun Admin Sistem (Root) dilindungi dan tidak dapat di-reset melalui fitur publik.'], 403);
         }
 
         // Validasi aturan password baru terlebih dahulu

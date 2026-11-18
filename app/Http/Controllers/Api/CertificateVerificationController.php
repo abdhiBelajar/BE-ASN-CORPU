@@ -7,14 +7,63 @@ use App\Models\Sertifikat;
 use App\Models\ValidasiSertifikat;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 
 class CertificateVerificationController extends Controller
 {
+    protected const MAX_FAILED_ATTEMPTS = 5;
+    protected const COOLDOWN_SECONDS = 600;
+    protected const ATTEMPTS_DECAY_SECONDS = 3600;
+
+    /**
+     * Mengambil atau membuat ID sesi unik per perangkat berbasis cookie, header, atau sesi
+     */
+    protected function getDeviceSessionId(Request $request): array
+    {
+        $rawDeviceId = $request->cookie('device_session_id')
+            ?: $request->cookie('cert_session_id')
+            ?: $request->header('X-Device-Session')
+            ?: ($request->hasSession() ? $request->session()->getId() : '');
+
+        $cleanDeviceId = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) $rawDeviceId);
+
+        if (strlen($cleanDeviceId) < 12 || strlen($cleanDeviceId) > 64) {
+            $cleanDeviceId = 'cert_dev_' . Str::random(32);
+        }
+
+        $deviceCookie = cookie('device_session_id', $cleanDeviceId, 60 * 24 * 365, '/', null, false, false, false, 'Lax');
+
+        return [$cleanDeviceId, $deviceCookie];
+    }
+
     /**
      * Verifikasi keaslian sertifikat secara publik saat QR Code di-scan atau dicari via ID
      */
     public function verify(Request $request, $code)
     {
+        [$cleanDeviceId, $deviceCookie] = $this->getDeviceSessionId($request);
+        $cooldownKey = 'cert_verify_cooldown:' . $cleanDeviceId;
+
+        if (RateLimiter::tooManyAttempts($cooldownKey, 1)) {
+            $seconds = RateLimiter::availableIn($cooldownKey);
+            $minutes = ceil($seconds / 60);
+
+            return response()->json([
+                'is_valid'           => false,
+                'status'             => 'terkunci',
+                'message'            => "Terlalu banyak percobaan pencarian sertifikat yang tidak terdaftar. Akses pada sesi ini dibatasi sementara selama {$minutes} menit ({$seconds} detik) demi keamanan. Silakan coba kembali nanti.",
+                'locked'             => true,
+                'remaining_attempts' => 0,
+                'retry_after'        => $seconds,
+                'data'               => null,
+            ], 429)
+            ->header('Retry-After', (string) $seconds)
+            ->header('X-Device-Session', $cleanDeviceId)
+            ->withCookie($deviceCookie);
+        }
+
         $cleanCode = trim(urldecode($code));
 
         $sertifikat = Sertifikat::where('verification_code', $cleanCode)
@@ -23,13 +72,46 @@ class CertificateVerificationController extends Controller
             ->first();
 
         if (!$sertifikat) {
+            $attemptsKey = 'cert_verify_attempts:' . $cleanDeviceId;
+            $attempts = (int) Cache::get($attemptsKey, 0) + 1;
+            Cache::put($attemptsKey, $attempts, self::ATTEMPTS_DECAY_SECONDS);
+
+            if ($attempts >= self::MAX_FAILED_ATTEMPTS) {
+                RateLimiter::hit($cooldownKey, self::COOLDOWN_SECONDS);
+                Cache::forget($attemptsKey);
+                $minutes = ceil(self::COOLDOWN_SECONDS / 60);
+
+                return response()->json([
+                    'is_valid'           => false,
+                    'status'             => 'terkunci',
+                    'message'            => "Terlalu banyak percobaan memasukkan nomor sertifikat yang tidak terdaftar (5 kali). Sesi Anda dibatasi sementara selama {$minutes} menit demi keamanan. Silakan coba kembali nanti.",
+                    'locked'             => true,
+                    'remaining_attempts' => 0,
+                    'retry_after'        => self::COOLDOWN_SECONDS,
+                    'data'               => null,
+                ], 429)
+                ->header('Retry-After', (string) self::COOLDOWN_SECONDS)
+                ->header('X-Device-Session', $cleanDeviceId)
+                ->withCookie($deviceCookie);
+            }
+
+            $remaining = self::MAX_FAILED_ATTEMPTS - $attempts;
+
             return response()->json([
-                'is_valid' => false,
-                'status' => 'tidak_valid',
-                'message' => 'Sertifikat tidak terdaftar atau tidak sah dalam pangkalan data BKPSDM Kabupaten Buleleng.',
-                'data' => null
-            ], 404);
+                'is_valid'           => false,
+                'status'             => 'tidak_valid',
+                'message'            => "Sertifikat tidak terdaftar atau tidak sah dalam pangkalan data BKPSDM Kabupaten Buleleng. Sisa percobaan: {$remaining} kali sebelum sesi ini dibatasi sementara.",
+                'locked'             => false,
+                'remaining_attempts' => $remaining,
+                'data'               => null,
+            ], 404)
+            ->header('X-Device-Session', $cleanDeviceId)
+            ->withCookie($deviceCookie);
         }
+
+        // Reset riwayat kegagalan saat berhasil menemukan sertifikat
+        Cache::forget('cert_verify_attempts:' . $cleanDeviceId);
+        RateLimiter::clear($cooldownKey);
 
         // Deteksi jenis perangkat dari User-Agent
         $userAgent = $request->userAgent() ?? '';
@@ -85,7 +167,9 @@ class CertificateVerificationController extends Controller
                 'total_verifikasi' => $totalScans,
                 'waktu_verifikasi_ini' => now()->locale('id')->translatedFormat('d F Y H:i:s') . ' WITA'
             ]
-        ]);
+        ])
+        ->header('X-Device-Session', $cleanDeviceId)
+        ->withCookie($deviceCookie);
     }
 
     /**

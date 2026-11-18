@@ -74,5 +74,21 @@ class AppServiceProvider extends ServiceProvider
             }
             return Limit::perMinute(5)->by('reset_sandi:ip:' . $r->ip());
         });
+
+        // 3. Rate Limiter Validasi Sertifikat Publik (Berbasis Session + Cookie per perangkat)
+        RateLimiter::for('certificate-verify', function (Request $r) {
+            $rawSession = $r->cookie('device_session_id')
+                ?: $r->cookie('cert_session_id')
+                ?: $r->header('X-Device-Session')
+                ?: ($r->hasSession() ? $r->session()->getId() : null);
+
+            $cleanSession = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) $rawSession);
+
+            if (strlen($cleanSession) >= 12 && strlen($cleanSession) <= 64) {
+                return Limit::perMinute(60)->by('cert_sess:' . $cleanSession);
+            }
+
+            return Limit::perMinute(60)->by('cert_ip:' . $r->ip());
+        });
     }
 }

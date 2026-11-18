@@ -134,13 +134,27 @@ class PenggunaController extends Controller
             'nama_lengkap' => 'required|string|max:200',
             'email' => 'required|email:rfc|unique:pengguna,email',
             'roles' => 'nullable|array|min:1',
-            'roles.*' => 'in:root,admin_bkpsdm,admin_komunitas,peserta',
-            'peran' => 'nullable|in:root,admin_bkpsdm,admin_komunitas,peserta',
+            'roles.*' => 'in:admin_bkpsdm,admin_komunitas,peserta',
+            'peran' => 'nullable|in:admin_bkpsdm,admin_komunitas,peserta',
             'jabatan' => 'nullable|string',
             'rumpun_jabatan' => 'nullable|in:JPT,JA,JF,JP,Pelaksana',
             'unit_kerja' => 'nullable|string|max:200',
             'komunitas_id' => 'nullable|exists:komunitas,komunitas_id'
         ]);
+
+        if (in_array('root', (array) $request->roles, true) || $request->peran === 'root') {
+            return response()->json([
+                'status'  => 'error',
+                'message' => 'Akses ditolak: Admin BKPSDM tidak memiliki wewenang untuk membuat akun dengan peran Admin Sistem (Root).',
+            ], 403);
+        }
+
+        if (strtolower(trim((string) $request->nip)) === 'root') {
+            return response()->json([
+                'status'  => 'error',
+                'message' => 'NIP "root" khusus dialokasikan untuk Admin Sistem dan tidak dapat didaftarkan kembali.',
+            ], 422);
+        }
 
         return \Illuminate\Support\Facades\DB::transaction(function() use ($request) {
             $simpeg = \App\Models\PegawaiSimpeg::where('nip', $request->nip)->first();
@@ -239,8 +253,8 @@ class PenggunaController extends Controller
             'unit_kerja' => 'nullable|string|max:200',
             'email' => ['nullable', 'email:rfc', Rule::unique('pengguna', 'email')->ignore($id, 'pengguna_id')],
             'roles' => 'nullable|array|min:1',
-            'roles.*' => 'in:root,admin_bkpsdm,admin_komunitas,peserta',
-            'peran' => 'nullable|in:root,admin_bkpsdm,admin_komunitas,peserta',
+            'roles.*' => 'in:admin_bkpsdm,admin_komunitas,peserta',
+            'peran' => 'nullable|in:admin_bkpsdm,admin_komunitas,peserta',
             'jabatan' => 'nullable|string|max:150',
             'rumpun_jabatan' => 'nullable|in:JPT,JA,JF,JP,Pelaksana',
             'status' => 'nullable|in:aktif,nonaktif',
@@ -248,6 +262,19 @@ class PenggunaController extends Controller
         ]);
 
         $pengguna = \App\Models\Pengguna::findOrFail($id);
+
+        if (strtolower((string) $pengguna->nip) === 'root' || $pengguna->peran === 'root') {
+            return response()->json([
+                'message' => 'Akun Admin Sistem (Root) dilindungi dan tidak dapat diubah oleh Admin BKPSDM.'
+            ], 403);
+        }
+
+        $requestedRoles = (array) ($request->roles ?? ($request->peran ? [$request->peran] : []));
+        if (in_array('root', $requestedRoles, true) || $request->peran === 'root') {
+            return response()->json([
+                'message' => 'Peran Admin Sistem (Root) dilindungi dan tidak dapat diberikan melalui Manajemen Pengguna.'
+            ], 403);
+        }
         
         \Illuminate\Support\Facades\DB::transaction(function() use ($request, $pengguna) {
             $roles = $request->roles;
@@ -389,6 +416,13 @@ class PenggunaController extends Controller
     public function resetPassword(string $id)
     {
         $pengguna = \App\Models\Pengguna::findOrFail($id);
+
+        if (strtolower((string) $pengguna->nip) === 'root' || $pengguna->peran === 'root') {
+            return response()->json([
+                'message' => 'Kata sandi akun Admin Sistem (Root) dilindungi dan tidak dapat di-reset oleh Admin BKPSDM.'
+            ], 403);
+        }
+
         $pengguna->acakKataSandi()->save();
         $pengguna->tokens()->delete();
 

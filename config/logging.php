@@ -129,4 +129,18 @@ return [
 
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Activity Log Retention & Scheduler Configuration
+    |--------------------------------------------------------------------------
+    |
+    | Konfigurasi masa simpan (retensi) riwayat log aktivitas database
+    | dan penjadwalan otomatis untuk mencegah pembengkakan ukuran basis data.
+    |
+    */
+
+    'activity_log_retention_days' => (int) env('LOG_RETENTION_DAYS', 30),
+    'activity_log_prune_schedule' => env('LOG_PRUNE_SCHEDULE', 'monthly'),
+    'activity_log_prune_enabled'  => filter_var(env('LOG_PRUNE_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+
 ];
