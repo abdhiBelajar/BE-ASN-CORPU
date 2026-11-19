@@ -66,15 +66,52 @@ class PostTestController extends Controller
         // Format soal untuk dikirim
         $soal = $postTest->soalPostTest->map(function($s) {
             $pilihan = is_string($s->pilihan_jawaban_json) ? json_decode($s->pilihan_jawaban_json, true) : $s->pilihan_jawaban_json;
-            return [
+            $tipeSoal = $s->tipe_soal ?? 'pilihan_ganda';
+            $formatted = [
                 'soal_post_test_id' => $s->soal_post_test_id,
+                'tipe_soal' => $tipeSoal,
                 'teks_soal' => $s->teks_soal,
-                'pilihan_jawaban' => $pilihan
+                'pilihan_jawaban' => $pilihan,
+                'arah' => $s->arah ?? null,
+                'nomor_urut' => $s->nomor_urut ?? null,
+                'baris_mulai' => $s->baris_mulai ?? null,
+                'kolom_mulai' => $s->kolom_mulai ?? null,
+                'panjang_kata' => mb_strlen($s->kunci_jawaban ?? ''),
+                'bobot_nilai' => (float) ($s->bobot_nilai ?? 1),
             ];
+
+            if ($tipeSoal === 'drag_drop') {
+                $options = [];
+                if (isset($pilihan['all_options']) && is_array($pilihan['all_options'])) {
+                    $options = $pilihan['all_options'];
+                } elseif (isset($pilihan['blanks']) && is_array($pilihan['blanks'])) {
+                    $keys = array_column($pilihan['blanks'], 'kunci');
+                    $dist = $pilihan['distractors'] ?? [];
+                    $options = array_merge($keys, $dist);
+                }
+                shuffle($options);
+
+                $blanksCount = isset($pilihan['blanks']) ? count($pilihan['blanks']) : 0;
+                $formatted['pilihan_jawaban'] = array_values(array_unique($options));
+                $formatted['jumlah_blank'] = $blanksCount;
+            } elseif ($tipeSoal === 'pilihan_berbobot') {
+                $optionsMap = [];
+                if (is_array($pilihan)) {
+                    foreach ($pilihan as $k => $v) {
+                        $optionsMap[$k] = is_array($v) ? ($v['teks'] ?? '') : (string)$v;
+                    }
+                }
+                $formatted['pilihan_jawaban'] = $optionsMap;
+            }
+
+            return $formatted;
         });
 
         if ($postTest->acak_soal) {
-            $soal = $soal->shuffle();
+            $hasTts = $postTest->soalPostTest->contains('tipe_soal', 'tts');
+            if (!$hasTts) {
+                $soal = $soal->shuffle();
+            }
         }
 
         return response()->json([
@@ -86,6 +123,7 @@ class PostTestController extends Controller
                 'durasi_menit' => $postTest->durasi_menit,
                 'percobaan_sekarang' => $percobaanKe + 1,
                 'maks_percobaan' => $postTest->maks_percobaan,
+                'grid_config' => $postTest->grid_config_json ?? null,
                 'soal' => $soal->values()
             ]
         ]);
@@ -175,9 +213,65 @@ class PostTestController extends Controller
                 if ($soalId && isset($soalList[$soalId])) {
                     $s = $soalList[$soalId];
                     $totalBobot += $s->bobot_nilai;
+                    $tipeSoal = $s->tipe_soal ?? 'pilihan_ganda';
 
-                    if ($s->kunci_jawaban === $jawaban) {
-                        $skorDidapat += $s->bobot_nilai;
+                    if ($tipeSoal === 'drag_drop') {
+                        $pilihan = is_string($s->pilihan_jawaban_json) ? json_decode($s->pilihan_jawaban_json, true) : $s->pilihan_jawaban_json;
+                        $blanks = $pilihan['blanks'] ?? [];
+                        $totalBlanks = count($blanks);
+
+                        if ($totalBlanks > 0) {
+                            $correctCount = 0;
+                            $userAnsList = [];
+                            if (is_array($jawaban)) {
+                                if (array_is_list($jawaban)) {
+                                    $userAnsList = $jawaban;
+                                } else {
+                                    ksort($jawaban);
+                                    $userAnsList = array_values($jawaban);
+                                }
+                            }
+
+                            foreach ($blanks as $idx => $b) {
+                                $kunciBlank = strtoupper(trim((string) ($b['kunci'] ?? '')));
+                                $userBlank = isset($userAnsList[$idx]) ? strtoupper(trim((string) $userAnsList[$idx])) : '';
+
+                                if ($kunciBlank !== '' && $kunciBlank === $userBlank) {
+                                    $correctCount++;
+                                }
+                            }
+
+                            $skorDidapat += ($correctCount / $totalBlanks) * $s->bobot_nilai;
+                        }
+                    } elseif ($tipeSoal === 'pilihan_berbobot') {
+                        $pilihan = is_string($s->pilihan_jawaban_json) ? json_decode($s->pilihan_jawaban_json, true) : $s->pilihan_jawaban_json;
+                        $userChoice = strtoupper(trim((string) $jawaban));
+                        
+                        $selectedBobot = 0;
+                        if (is_array($pilihan) && isset($pilihan[$userChoice])) {
+                            $opt = $pilihan[$userChoice];
+                            $selectedBobot = is_array($opt) ? (float)($opt['bobot'] ?? 0) : (float)$opt;
+                        }
+
+                        $maxBobot = 0;
+                        if (is_array($pilihan)) {
+                            foreach ($pilihan as $k => $v) {
+                                $b = is_array($v) ? (float)($v['bobot'] ?? 0) : (float)$v;
+                                if ($b > $maxBobot) $maxBobot = $b;
+                            }
+                        }
+
+                        $soalBobot = $s->bobot_nilai > 0 ? (float)$s->bobot_nilai : ($maxBobot > 0 ? $maxBobot : 1);
+                        if ($maxBobot > 0) {
+                            $skorDidapat += ($selectedBobot / $maxBobot) * $soalBobot;
+                        }
+                    } else {
+                        $kunci = strtoupper(trim((string) $s->kunci_jawaban));
+                        $jawabanPeserta = is_array($jawaban) ? '' : strtoupper(trim((string) $jawaban));
+
+                        if ($kunci !== '' && $kunci === $jawabanPeserta) {
+                            $skorDidapat += $s->bobot_nilai;
+                        }
                     }
                 }
             }
