@@ -92,6 +92,43 @@ class ForgotPasswordOtpTest extends TestCase
         $this->assertEquals('valid', $verification->fresh()->status);
     }
 
+    public function test_verify_otp_expired_returns_proper_validation_message(): void
+    {
+        $user = new Pengguna([
+            'nip' => '199501012020011059',
+            'nama_lengkap' => 'Pegawai Expired OTP',
+            'email' => 'expired.otp@bulelengkab.go.id',
+            'peran' => 'peserta',
+            'status' => 'aktif',
+        ]);
+        $user->acakKataSandi()->save();
+
+        $plainOtp = '654321';
+        $verification = Verification::create([
+            'user_id'   => $user->pengguna_id,
+            'unique_id' => (string) Str::uuid(),
+            'otp'       => Hash::make($plainOtp),
+            'type'      => 'reset_password',
+            'send_via'  => 'email',
+            'resent'    => 0,
+            'attempts'  => 0,
+            'status'    => 'active',
+            'expires_at' => now()->subMinute(),
+        ]);
+
+        $expiredResp = $this->postJson('/api/forgot-password/verify', [
+            'unique_id' => $verification->unique_id,
+            'otp' => $plainOtp,
+        ]);
+
+        $expiredResp->assertStatus(422);
+        $expiredResp->assertJson([
+            'error_type' => 'otp_expired',
+            'message' => 'OTP sudah kedaluwarsa. Silakan meminta OTP baru.',
+        ]);
+        $this->assertEquals('invalid', $verification->fresh()->status);
+    }
+
     public function test_reset_password_activates_account_and_marks_verification_used(): void
     {
         $user = new Pengguna([

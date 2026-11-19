@@ -901,6 +901,7 @@ class AuthController extends Controller
         $nip = $request->input('nip');
 
         $verification = null;
+        $pengguna = null;
         if ($uniqueId) {
             $verification = Verification::with('user')
                 ->where('unique_id', $uniqueId)
@@ -931,6 +932,8 @@ class AuthController extends Controller
             $seconds = RateLimiter::availableIn($verifyLockKey);
             $minutes = ceil($seconds / 60);
             return response()->json([
+                'status' => 'error',
+                'error_type' => 'verify_lockout',
                 'message' => "Terlalu banyak percobaan OTP yang salah (3 kali). Akses dibatasi selama 30 menit demi keamanan. Silakan tunggu {$minutes} menit ({$seconds} detik) sebelum mencoba kembali.",
                 'retry_after' => $seconds,
                 'remaining_attempts' => 0,
@@ -939,16 +942,28 @@ class AuthController extends Controller
         }
 
         if (!$verification) {
-            return response()->json(['message' => 'Kode OTP tidak valid atau sudah kedaluwarsa.'], 422);
+            return response()->json([
+                'status' => 'error',
+                'error_type' => 'otp_not_found',
+                'message' => 'Kode OTP tidak valid atau sudah kedaluwarsa.',
+            ], 422);
         }
 
         if ($verification->status === 'used') {
-            return response()->json(['message' => 'Sesi verifikasi ini sudah selesai digunakan. Silakan mulai kembali dari langkah awal.'], 422);
+            return response()->json([
+                'status' => 'error',
+                'error_type' => 'otp_used',
+                'message' => 'Sesi verifikasi ini sudah selesai digunakan. Silakan mulai kembali dari langkah awal.',
+            ], 422);
         }
 
         if ($verification->expires_at && now()->greaterThan($verification->expires_at)) {
             $verification->update(['status' => 'invalid']);
-            return response()->json(['message' => 'OTP sudah kedaluwarsa. Silakan meminta OTP baru.'], 422);
+            return response()->json([
+                'status' => 'error',
+                'error_type' => 'otp_expired',
+                'message' => 'OTP sudah kedaluwarsa. Silakan meminta OTP baru.',
+            ], 422);
         }
 
         if ($verification->attempts >= 3) {
@@ -961,11 +976,21 @@ class AuthController extends Controller
             $seconds = $verifyLockKey ? RateLimiter::availableIn($verifyLockKey) : 1800;
             $minutes = ceil($seconds / 60);
             return response()->json([
+                'status' => 'error',
+                'error_type' => 'attempts_exceeded',
                 'message' => "Anda telah mencapai batas 3 kali salah memasukkan kode OTP. Akses dibatasi selama 30 menit demi keamanan. Silakan tunggu {$minutes} menit ({$seconds} detik).",
                 'retry_after' => $seconds,
                 'remaining_attempts' => 0,
                 'locked' => true,
             ], 429)->header('Retry-After', $seconds);
+        }
+
+        if ($verification->status === 'invalid') {
+            return response()->json([
+                'status' => 'error',
+                'error_type' => 'otp_invalid',
+                'message' => 'Kode OTP sudah tidak berlaku. Silakan meminta kode OTP baru.',
+            ], 422);
         }
 
         $verification->increment('attempts');
@@ -987,6 +1012,8 @@ class AuthController extends Controller
                 $seconds = $verifyLockKey ? RateLimiter::availableIn($verifyLockKey) : 1800;
                 $minutes = ceil($seconds / 60);
                 return response()->json([
+                    'status' => 'error',
+                    'error_type' => 'attempts_exceeded',
                     'message' => "Kode OTP salah. Anda telah 3 kali salah memasukkan kode OTP. Akses dibatasi selama 30 menit demi keamanan. Silakan coba kembali setelah 30 menit.",
                     'retry_after' => $seconds,
                     'remaining_attempts' => 0,
@@ -995,6 +1022,8 @@ class AuthController extends Controller
             }
 
             return response()->json([
+                'status' => 'error',
+                'error_type' => 'otp_incorrect',
                 'message' => "Kode OTP tidak valid. Sisa percobaan: {$sisa} kali.",
                 'remaining_attempts' => $sisa,
             ], 422);
@@ -1006,6 +1035,7 @@ class AuthController extends Controller
         }
 
         return response()->json([
+            'status' => 'success',
             'message' => 'Kode OTP berhasil diverifikasi.',
             'unique_id' => $verification->unique_id,
         ]);
@@ -1017,6 +1047,7 @@ class AuthController extends Controller
         $nip = $request->input('nip');
 
         $verification = null;
+        $pengguna = null;
 
         // 1. Cari berdasarkan unique_id terlebih dahulu
         if ($uniqueId) {

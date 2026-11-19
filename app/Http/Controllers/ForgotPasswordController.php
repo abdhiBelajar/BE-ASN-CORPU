@@ -507,6 +507,7 @@ class ForgotPasswordController extends Controller
         $nip = $request->input('nip');
 
         $verification = null;
+        $pengguna = null;
         if ($targetUniqueId) {
             $verification = Verification::with('user')->where('unique_id', $targetUniqueId)
                 ->where('type', 'reset_password')
