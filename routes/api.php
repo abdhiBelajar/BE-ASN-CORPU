@@ -105,6 +105,8 @@ Route::middleware(['auth:sanctum', 'role:admin_bkpsdm'])->prefix('admin-bkpsdm')
     Route::get('/laporan/sertifikat/export-kpk-zip', [LaporanController::class, 'exportKpkCertificatesZip']);
     Route::post('/laporan/sertifikat/import-tte', [LaporanController::class, 'importTte']);
     Route::get('/laporan/ulasan', [LaporanController::class, 'ulasan']);
+    Route::get('/laporan/teknis', [LaporanController::class, 'laporanTeknis']);
+    Route::put('/laporan/teknis/{id}/status', [LaporanController::class, 'updateStatusTeknis']);
 
     // Riwayat Validasi & Pemindaian Sertifikat
     Route::get('/riwayat-validasi-sertifikat', [\App\Http\Controllers\Api\CertificateVerificationController::class, 'riwayatValidasi']);

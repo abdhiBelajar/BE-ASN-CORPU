@@ -17,6 +17,11 @@ class HelpTiket extends Model
     
     protected $guarded = [];
 
+    protected $casts = [
+        'dibuat_pada' => 'datetime',
+        'diselesaikan_pada' => 'datetime',
+    ];
+
     public function pengguna()
     {
         return $this->belongsTo(Pengguna::class, 'pengguna_id', 'pengguna_id');

@@ -770,4 +770,178 @@ class LaporanController extends Controller
 
         return response()->json($result);
     }
+
+    /**
+     * Laporan Aduan Teknis dari Peserta dan Admin Komunitas
+     */
+    public function laporanTeknis(Request $request)
+    {
+        $query = \App\Models\HelpTiket::with([
+            'pengguna' => function ($q) {
+                $q->withTrashed()->with(['adminKomunitas.komunitas', 'daftarPeran']);
+            },
+            'penangan'
+        ]);
+
+        // Filter status tiket
+        if ($request->filled('status')) {
+            $status = strtolower($request->status);
+            if (in_array($status, ['terbuka', 'diproses', 'selesai'])) {
+                $query->where('status', $status);
+            }
+        }
+
+        // Filter tipe pelapor (peserta / admin_komunitas)
+        if ($request->filled('role')) {
+            $role = strtolower($request->role);
+            if ($role === 'admin_komunitas') {
+                $query->whereHas('pengguna', function ($qu) {
+                    $qu->where('peran', 'admin_komunitas')
+                       ->orWhereHas('adminKomunitas')
+                       ->orWhereHas('daftarPeran', function ($qp) {
+                           $qp->where('peran', 'admin_komunitas');
+                       });
+                });
+            } elseif ($role === 'peserta') {
+                $query->whereHas('pengguna', function ($qu) {
+                    $qu->where(function ($sub) {
+                        $sub->where('peran', 'peserta')
+                            ->orWhereNull('peran');
+                    })->whereDoesntHave('adminKomunitas')
+                      ->whereDoesntHave('daftarPeran', function ($qp) {
+                          $qp->where('peran', 'admin_komunitas');
+                      });
+                });
+            }
+        }
+
+        // Pencarian kata kunci
+        if ($request->filled('search')) {
+            $search = trim($request->search);
+            $query->where(function ($q) use ($search) {
+                $q->where('subjek', 'like', "%{$search}%")
+                  ->orWhere('deskripsi', 'like', "%{$search}%")
+                  ->orWhereHas('pengguna', function ($qu) use ($search) {
+                      $qu->where('nama_lengkap', 'like', "%{$search}%")
+                         ->orWhere('nip', 'like', "%{$search}%");
+                  });
+            });
+        }
+
+        // Filter tanggal
+        if ($request->filled('tanggal_mulai')) {
+            $query->whereDate('dibuat_pada', '>=', $request->tanggal_mulai);
+        }
+        if ($request->filled('tanggal_selesai')) {
+            $query->whereDate('dibuat_pada', '<=', $request->tanggal_selesai);
+        }
+
+        // Hitung statistik keseluruhan
+        $totalAduan = (clone $query)->count();
+        $totalTerbuka = (clone $query)->where('status', 'terbuka')->count();
+        $totalDiproses = (clone $query)->where('status', 'diproses')->count();
+        $totalSelesai = (clone $query)->where('status', 'selesai')->count();
+
+        // Hitung berdasarkan asal pelapor
+        $dariAdminKomunitas = (clone $query)->whereHas('pengguna', function ($qu) {
+            $qu->where('peran', 'admin_komunitas')
+               ->orWhereHas('adminKomunitas')
+               ->orWhereHas('daftarPeran', function ($qp) {
+                   $qp->where('peran', 'admin_komunitas');
+               });
+        })->count();
+        $dariPeserta = max(0, $totalAduan - $dariAdminKomunitas);
+
+        $perPage = max(1, min((int) $request->integer('per_page', 10), 100));
+        $paginator = $query->orderByDesc('dibuat_pada')->paginate($perPage);
+
+        $items = $paginator->getCollection()->map(function ($tiket) {
+            $pengguna = $tiket->pengguna;
+            
+            // Evaluasi role pelapor
+            $isAdminKomunitas = false;
+            $namaKomunitas = null;
+            if ($pengguna) {
+                if ($pengguna->adminKomunitas) {
+                    $isAdminKomunitas = true;
+                    $namaKomunitas = $pengguna->adminKomunitas->komunitas?->nama_komunitas;
+                } elseif ($pengguna->peran === 'admin_komunitas') {
+                    $isAdminKomunitas = true;
+                } elseif ($pengguna->relationLoaded('daftarPeran') && $pengguna->daftarPeran->contains('peran', 'admin_komunitas')) {
+                    $isAdminKomunitas = true;
+                }
+            }
+
+            return [
+                'help_tiket_id' => $tiket->help_tiket_id,
+                'subjek' => $tiket->subjek,
+                'deskripsi' => $tiket->deskripsi,
+                'status' => $tiket->status,
+                'dibuat_pada' => $tiket->dibuat_pada ? \Carbon\Carbon::parse($tiket->dibuat_pada)->toIso8601String() : null,
+                'diselesaikan_pada' => $tiket->diselesaikan_pada ? \Carbon\Carbon::parse($tiket->diselesaikan_pada)->toIso8601String() : null,
+                'pelapor' => [
+                    'pengguna_id' => $pengguna?->pengguna_id,
+                    'nama_lengkap' => $pengguna?->nama_lengkap ?? 'Pengguna Tidak Diketahui',
+                    'nip' => $pengguna?->nip ?? '-',
+                    'email' => $pengguna?->email ?? '-',
+                    'unit_kerja' => $pengguna?->unit_kerja ?? $pengguna?->instansi ?? '-',
+                    'tipe_pelapor' => $isAdminKomunitas ? 'admin_komunitas' : 'peserta',
+                    'tipe_pelapor_label' => $isAdminKomunitas ? 'Admin Komunitas' : 'Peserta',
+                    'nama_komunitas' => $namaKomunitas ?: '-',
+                ],
+                'penangan' => $tiket->penangan ? [
+                    'pengguna_id' => $tiket->penangan->pengguna_id,
+                    'nama_lengkap' => $tiket->penangan->nama_lengkap,
+                    'nip' => $tiket->penangan->nip,
+                ] : null,
+            ];
+        });
+
+        return response()->json([
+            'message' => 'Daftar Laporan Aduan Teknis',
+            'data' => [
+                'data' => $items,
+                'current_page' => $paginator->currentPage(),
+                'last_page' => $paginator->lastPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+                'from' => $paginator->firstItem(),
+                'to' => $paginator->lastItem(),
+            ],
+            'stats' => [
+                'total_aduan' => $totalAduan,
+                'terbuka' => $totalTerbuka,
+                'diproses' => $totalDiproses,
+                'selesai' => $totalSelesai,
+                'dari_peserta' => $dariPeserta,
+                'dari_admin_komunitas' => $dariAdminKomunitas,
+            ]
+        ]);
+    }
+
+    /**
+     * Update status tindak lanjut aduan teknis oleh Admin BKPSDM
+     */
+    public function updateStatusTeknis(Request $request, string $id)
+    {
+        $request->validate([
+            'status' => 'required|in:terbuka,diproses,selesai'
+        ]);
+
+        $tiket = \App\Models\HelpTiket::findOrFail($id);
+        $status = strtolower($request->status);
+
+        $tiket->update([
+            'status' => $status,
+            'ditangani_oleh_pengguna_id' => $request->user()?->pengguna_id,
+            'diselesaikan_pada' => $status === 'selesai' ? now() : null,
+        ]);
+
+        $tiket->load(['pengguna' => fn($q) => $q->withTrashed(), 'penangan']);
+
+        return response()->json([
+            'message' => 'Status aduan teknis berhasil diperbarui',
+            'data' => $tiket
+        ]);
+    }
 }
