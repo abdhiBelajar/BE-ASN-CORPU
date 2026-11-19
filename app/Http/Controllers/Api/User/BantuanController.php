@@ -12,7 +12,11 @@ class BantuanController extends Controller
     {
         $request->validate([
             'subjek' => 'required|string|max:200',
-            'deskripsi' => 'required|string',
+            'deskripsi' => 'required|string|min:10',
+        ], [
+            'subjek.required' => 'Jenis keluhan wajib dipilih.',
+            'deskripsi.required' => 'Deskripsi keluhan wajib diisi.',
+            'deskripsi.min' => 'Deskripsi keluhan minimal 10 karakter.',
         ]);
 
         $user = $request->user();
@@ -20,8 +24,8 @@ class BantuanController extends Controller
         // Menyimpan keluhan ke tabel help_tiket
         $tiket = HelpTiket::create([
             'pengguna_id' => $user->pengguna_id,
-            'subjek' => $request->subjek,
-            'deskripsi' => $request->deskripsi,
+            'subjek' => trim($request->subjek),
+            'deskripsi' => trim($request->deskripsi),
             'status' => 'terbuka',
         ]);
 
