@@ -11,7 +11,7 @@ class PusatBantuanController extends Controller
 {
     public function faq()
     {
-        $faqs = Faq::orderBy('urutan')->get();
+        $faqs = Faq::orderBy('urutan')->orderBy('faq_id')->get();
         return response()->json([
             'message' => 'Daftar FAQ berhasil diambil',
             'data' => $faqs

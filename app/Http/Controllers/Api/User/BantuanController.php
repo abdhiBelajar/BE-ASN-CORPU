@@ -4,10 +4,21 @@ namespace App\Http\Controllers\Api\User;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use App\Models\Faq;
 use App\Models\HelpTiket;
 
 class BantuanController extends Controller
 {
+    public function faq()
+    {
+        $faqs = Faq::orderBy('urutan')->orderBy('faq_id')->get();
+
+        return response()->json([
+            'message' => 'Daftar FAQ berhasil diambil',
+            'data' => $faqs
+        ]);
+    }
+
     public function submitTiket(Request $request)
     {
         $request->validate([

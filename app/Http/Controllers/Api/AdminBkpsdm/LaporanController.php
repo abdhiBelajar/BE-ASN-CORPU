@@ -259,7 +259,7 @@ class LaporanController extends Controller
         return response()->stream($callback, 200, $headers);
     }
 
-    public function ulasan(Request $request)
+    protected function buildUlasanQuery(Request $request)
     {
         $query = \App\Models\UlasanPembelajaran::with([
             'pendaftaran.pengguna',
@@ -295,6 +295,13 @@ class LaporanController extends Controller
                   });
             });
         }
+
+        return $query;
+    }
+
+    public function ulasan(Request $request)
+    {
+        $query = $this->buildUlasanQuery($request);
 
         $totalUlasan = (clone $query)->count();
         $avgRating = $totalUlasan > 0 ? round((float) (clone $query)->avg('skor_rating'), 1) : 0;
@@ -363,6 +370,78 @@ class LaporanController extends Controller
                 ],
             ]
         ]);
+    }
+
+    public function exportUlasan(Request $request)
+    {
+        $ulasanItems = $this->buildUlasanQuery($request)
+            ->orderByDesc('dikirim_pada')
+            ->orderByDesc('ulasan_id')
+            ->get();
+
+        $filename = 'laporan_ulasan_' . date('Ymd') . '.csv';
+        $headers = [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+            'Access-Control-Expose-Headers' => 'Content-Disposition',
+        ];
+
+        $sanitize = function ($value) {
+            if ($value === null) return '';
+            $str = (string) $value;
+            if (preg_match('/^([=+\-@\t\r])/', $str)) {
+                return "'" . $str;
+            }
+            return $str;
+        };
+
+        $callback = function () use ($ulasanItems, $sanitize) {
+            $file = fopen('php://output', 'w');
+            fputs($file, "\xEF\xBB\xBF");
+
+            fputcsv($file, [
+                'No',
+                'NIP',
+                'Nama Peserta',
+                'Unit Kerja',
+                'Instansi',
+                'Judul Pelatihan',
+                'Kategori',
+                'Komunitas',
+                'Skor Rating',
+                'Ulasan / Feedback',
+                'Tanggal Ulasan',
+            ]);
+
+            foreach ($ulasanItems as $idx => $u) {
+                $namaKomunitas = $u->pendaftaran?->pembelajaran?->komunitas?->nama_komunitas ?? '-';
+                if (in_array($namaKomunitas, ['BKPSDM', 'Komunitas BKPSDM'], true)) {
+                    $namaKomunitas = '-';
+                }
+
+                $tanggalUlasan = $u->dikirim_pada
+                    ? \Carbon\Carbon::parse($u->dikirim_pada)->format('Y-m-d H:i:s')
+                    : '-';
+
+                fputcsv($file, [
+                    $idx + 1,
+                    $sanitize($u->pendaftaran?->pengguna?->nip ?? '-'),
+                    $sanitize($u->pendaftaran?->pengguna?->nama_lengkap ?? '-'),
+                    $sanitize($u->pendaftaran?->pengguna?->unit_kerja ?? '-'),
+                    $sanitize($u->pendaftaran?->pengguna?->instansi ?? '-'),
+                    $sanitize($u->pendaftaran?->pembelajaran?->judul_pembelajaran ?? '-'),
+                    $sanitize($u->pendaftaran?->pembelajaran?->kategori ?? '-'),
+                    $sanitize($namaKomunitas),
+                    (int) $u->skor_rating,
+                    $sanitize($u->teks_ulasan ?? '-'),
+                    $sanitize($tanggalUlasan),
+                ]);
+            }
+
+            fclose($file);
+        };
+
+        return response()->stream($callback, 200, $headers);
     }
 
     /**

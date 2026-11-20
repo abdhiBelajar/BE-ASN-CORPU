@@ -105,6 +105,7 @@ Route::middleware(['auth:sanctum', 'role:admin_bkpsdm'])->prefix('admin-bkpsdm')
     Route::get('/laporan/sertifikat/export-kpk-zip', [LaporanController::class, 'exportKpkCertificatesZip']);
     Route::post('/laporan/sertifikat/import-tte', [LaporanController::class, 'importTte']);
     Route::get('/laporan/ulasan', [LaporanController::class, 'ulasan']);
+    Route::get('/laporan/ulasan/export', [LaporanController::class, 'exportUlasan']);
     Route::get('/laporan/teknis', [LaporanController::class, 'laporanTeknis']);
     Route::put('/laporan/teknis/{id}/status', [LaporanController::class, 'updateStatusTeknis']);
 
@@ -205,6 +206,7 @@ Route::middleware(['auth:sanctum', 'role:peserta'])->prefix('user')->group(funct
     Route::get('/courses/{pembelajaran_id}/certificate/download', [\App\Http\Controllers\Api\User\SertifikatController::class, 'downloadByCourse']);
 
     // Pusat Bantuan
+    Route::get('/bantuan/faq', [\App\Http\Controllers\Api\User\BantuanController::class, 'faq']);
     Route::post('/bantuan/tiket', [\App\Http\Controllers\Api\User\BantuanController::class, 'submitTiket']);
 
     // Komunitas
