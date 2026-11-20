@@ -21,7 +21,8 @@ class Komunitas extends Model
 
     public function isUmum(): bool
     {
-        return $this->rumpun_jabatan === self::RUMPUN_UMUM;
+        return $this->rumpun_jabatan === self::RUMPUN_UMUM
+            || strcasecmp(trim((string) $this->nama_komunitas), 'Komunitas Umum') === 0;
     }
 
     public function scopeUmum($query)

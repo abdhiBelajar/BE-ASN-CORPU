@@ -373,15 +373,15 @@ class KomunitasController extends Controller
             $data['rumpun_jabatan'] = 'JP';
         }
 
-        if ($komunitas->nama_komunitas === 'Komunitas Umum') {
-            if (isset($data['rumpun_jabatan']) && $data['rumpun_jabatan'] !== 'UMUM') {
+        if ($komunitas->isUmum()) {
+            if (isset($data['rumpun_jabatan']) && $data['rumpun_jabatan'] !== Komunitas::RUMPUN_UMUM) {
                 return response()->json([
-                    'message' => 'Rumpun jabatan Komunitas Umum utama tidak dapat diubah.'
+                    'message' => 'Proteksi Komunitas Umum: Rumpun jabatan Komunitas Umum tidak dapat diubah.'
                 ], 422);
             }
-            if (isset($data['status']) && $data['status'] === 'nonaktif') {
+            if (isset($data['status']) && $data['status'] !== 'aktif') {
                 return response()->json([
-                    'message' => 'Komunitas Umum utama tidak dapat dinonaktifkan.'
+                    'message' => 'Proteksi Komunitas Umum: Komunitas Umum tidak dapat dinonaktifkan dan harus selalu berstatus aktif.'
                 ], 422);
             }
         }
@@ -449,6 +449,12 @@ class KomunitasController extends Controller
     {
         $komunitas = \App\Models\Komunitas::findOrFail($id);
 
+        if ($komunitas->isUmum()) {
+            return response()->json([
+                'message' => 'Proteksi Komunitas Umum: Komunitas Umum tidak dapat ditolak atau dinonaktifkan.'
+            ], 422);
+        }
+
         $request->validate([
             'alasan_penolakan' => 'nullable|string|max:500'
         ]);
@@ -483,9 +489,9 @@ class KomunitasController extends Controller
     {
         $komunitas = \App\Models\Komunitas::findOrFail($id);
         
-        if ($komunitas->nama_komunitas === 'Komunitas Umum') {
+        if ($komunitas->isUmum()) {
             return response()->json([
-                'message' => 'Komunitas Umum utama tidak dapat dihapus.'
+                'message' => 'Proteksi Komunitas Umum: Komunitas Umum tidak dapat dihapus.'
             ], 422);
         }
 
