@@ -45,17 +45,24 @@ class CourseDetailController extends Controller
         }
 
         // Map data agar mudah dikonsumsi frontend
+        $usePublishedSnapshot = $pembelajaran->shouldServePublishedSnapshot();
+        $snapshot = $usePublishedSnapshot ? $pembelajaran->published_snapshot : null;
+        $publishedMeta = $pembelajaran->getPublishedMetadata();
         $jpDet = $pembelajaran->pembelajaranJp->first();
 
-        $isCourseLockedReview = $pembelajaran->status !== 'dipublikasikan';
+        $isCourseLockedReview = !$pembelajaran->hasPublishedVersion();
+
+        $activePostTest = $usePublishedSnapshot && array_key_exists('post_test', $snapshot)
+            ? ($snapshot['post_test'] ? (object) $snapshot['post_test'] : null)
+            : $pembelajaran->postTest;
 
         // Deteksi kelulusan Post Test, Sertifikat, dan penyelesaian 100% terlebih dahulu
         $passedPostTest = ($pendaftaran && $isApproved)
             ? \App\Models\RiwayatPostTest::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
-                ->where(function ($q) use ($pembelajaran) {
+                ->where(function ($q) use ($activePostTest) {
                     $q->where('apakah_lulus', true);
-                    if ($pembelajaran->postTest) {
-                        $q->orWhere('nilai', '>=', $pembelajaran->postTest->nilai_kelulusan);
+                    if ($activePostTest) {
+                        $q->orWhere('nilai', '>=', $activePostTest->nilai_kelulusan ?? 70);
                     }
                 })
                 ->latest('percobaan_ke')
@@ -68,29 +75,48 @@ class CourseDetailController extends Controller
             in_array($pendaftaran->status_pendaftaran, ['lulus', 'selesai']) ||
             !is_null($passedPostTest) ||
             !is_null($sertifikatModel) ||
-            (!$pembelajaran->postTest && (float) ($pendaftaran->persentase_progres ?? 0) >= 100)
+            (!$activePostTest && (float) ($pendaftaran->persentase_progres ?? 0) >= 100)
         );
         $isSyllabus100 = ($pendaftaran && $isApproved) && (
             (float) ($pendaftaran->persentase_progres ?? 0) >= 100 || $isPostTestCompleted
         );
 
-        // Evaluasi locking & status selesai silabus
+        // Evaluasi locking & status selesai silabus (dari snapshot terpublikasi jika revisi ditolak/sedang ditinjau)
+        $modulSource = ($usePublishedSnapshot && isset($snapshot['modul']) && is_array($snapshot['modul']))
+            ? collect($snapshot['modul'])
+            : $pembelajaran->modul;
+
         $isPreviousModulePassed = true;
-        $mappedModul = $pembelajaran->modul->map(function ($m) use ($progresMateri, $pendaftaran, &$isPreviousModulePassed, $isCourseLockedReview, $isApproved, $isSyllabus100) {
+        $mappedModul = $modulSource->map(function ($m) use ($usePublishedSnapshot, $progresMateri, $pendaftaran, &$isPreviousModulePassed, $isCourseLockedReview, $isApproved, $isSyllabus100) {
             $isModuleLocked = $isCourseLockedReview || !$isApproved || (!$isPreviousModulePassed && !$isSyllabus100);
 
             $isPreviousMateriDone = true;
             $allMateriInThisModulDone = true;
 
-            $materiList = $m->materi->map(function ($mat) use ($progresMateri, $pendaftaran, $isModuleLocked, &$isPreviousMateriDone, &$allMateriInThisModulDone, $isCourseLockedReview, $isApproved, $isSyllabus100) {
-                $isRead = $isSyllabus100 || (isset($progresMateri[$mat->materi_id]) && $progresMateri[$mat->materi_id] ? true : false);
+            $rawMateriList = $usePublishedSnapshot ? collect($m['materi'] ?? []) : $m->materi;
+
+            $materiList = $rawMateriList->map(function ($mat) use ($usePublishedSnapshot, $progresMateri, $pendaftaran, $isModuleLocked, &$isPreviousMateriDone, &$allMateriInThisModulDone, $isCourseLockedReview, $isApproved, $isSyllabus100) {
+                $materiId = $usePublishedSnapshot ? $mat['materi_id'] : $mat->materi_id;
+                $judulMateri = $usePublishedSnapshot ? ($mat['judul_materi'] ?? '') : $mat->judul_materi;
+                $deskripsiMateri = $usePublishedSnapshot ? ($mat['deskripsi'] ?? null) : $mat->deskripsi;
+                $tipeMateri = $usePublishedSnapshot ? ($mat['tipe_materi'] ?? '') : $mat->tipe_materi;
+                $urutanMateri = $usePublishedSnapshot ? (int) ($mat['urutan'] ?? 0) : $mat->urutan;
+                $tautanBerkas = $usePublishedSnapshot ? ($mat['tautan_atau_berkas'] ?? null) : $mat->tautan_atau_berkas;
+                $durasiMenit = max(1, (int) ($usePublishedSnapshot ? ($mat['durasi_menit'] ?? 1) : ($mat->durasi_menit ?: 1)));
+                $gunakanTombol = $usePublishedSnapshot
+                    ? (array_key_exists('gunakan_tombol_selesai', $mat) ? (bool) $mat['gunakan_tombol_selesai'] : true)
+                    : ($mat->gunakan_tombol_selesai !== null ? (bool) $mat->gunakan_tombol_selesai : true);
+                $waktuMunculMenit = max(1, (int) ($usePublishedSnapshot ? ($mat['waktu_muncul_tombol_menit'] ?? $durasiMenit) : ($mat->waktu_muncul_tombol_menit ?: $durasiMenit)));
+                $preTest = $usePublishedSnapshot ? ($mat['pre_test'] ?? null) : $mat->preTest;
+
+                $isRead = $isSyllabus100 || (isset($progresMateri[$materiId]) && $progresMateri[$materiId] ? true : false);
                 $isOrderLocked = $isCourseLockedReview || !$isApproved || (!$isSyllabus100 && ($isModuleLocked || !$isPreviousMateriDone));
 
-                $preTest = $mat->preTest;
                 $isPreTestDone = false;
                 if ($preTest) {
+                    $preTestId = $usePublishedSnapshot ? $preTest['kuis_id'] : $preTest->kuis_id;
                     $isPreTestDone = $isSyllabus100 || $isRead || (($pendaftaran && $isApproved) ? \App\Models\RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
-                        ->where('kuis_id', $preTest->kuis_id)
+                        ->where('kuis_id', $preTestId)
                         ->exists() : false);
                 }
 
@@ -101,61 +127,66 @@ class CourseDetailController extends Controller
                     $allMateriInThisModulDone = false;
                 }
 
-                $durasiMenit = max(1, (int) ($mat->durasi_menit ?: 1));
-                $waktuMunculMenit = max(1, (int) ($mat->waktu_muncul_tombol_menit ?: $durasiMenit));
-
                 return [
-                    'materi_id' => $mat->materi_id,
-                    'judul' => $mat->judul_materi,
-                    'deskripsi' => $mat->deskripsi,
-                    'tipe' => $mat->tipe_materi,
-                    'urutan' => $mat->urutan,
-                    'tautan' => ($isApproved && !$isContentLocked) ? $mat->tautan_atau_berkas : null,
+                    'materi_id' => $materiId,
+                    'judul' => $judulMateri,
+                    'deskripsi' => $deskripsiMateri,
+                    'tipe' => $tipeMateri,
+                    'urutan' => $urutanMateri,
+                    'tautan' => ($isApproved && !$isContentLocked) ? $tautanBerkas : null,
                     'durasi' => $durasiMenit,
-                    'gunakan_tombol_selesai' => $mat->gunakan_tombol_selesai !== null ? (bool) $mat->gunakan_tombol_selesai : true,
+                    'gunakan_tombol_selesai' => $gunakanTombol,
                     'waktu_muncul_tombol_menit' => $waktuMunculMenit,
                     'is_read' => $isRead,
                     'is_locked' => $isContentLocked,
                     'pre_test' => $preTest ? [
-                        'kuis_id' => $preTest->kuis_id,
-                        'judul' => $preTest->judul_kuis,
-                        'durasi' => $preTest->durasi_menit,
+                        'kuis_id' => $usePublishedSnapshot ? $preTest['kuis_id'] : $preTest->kuis_id,
+                        'judul' => $usePublishedSnapshot ? ($preTest['judul_kuis'] ?? '') : $preTest->judul_kuis,
+                        'durasi' => $usePublishedSnapshot ? (int) ($preTest['durasi_menit'] ?? 0) : $preTest->durasi_menit,
                         'is_completed' => $isPreTestDone,
                         'is_locked' => $isCourseLockedReview || !$isApproved || (!$isSyllabus100 && $isOrderLocked),
-                        'tipe_soal_list' => $preTest->soalKuis ? $preTest->soalKuis->pluck('tipe_soal')->unique()->values()->all() : []
+                        'tipe_soal_list' => $usePublishedSnapshot
+                            ? ($preTest['tipe_soal_list'] ?? [])
+                            : ($preTest->soalKuis ? $preTest->soalKuis->pluck('tipe_soal')->unique()->values()->all() : [])
                     ] : null
                 ];
             });
 
+            $kuisData = $usePublishedSnapshot ? ($m['kuis'] ?? null) : $m->kuis;
             $isKuisCompleted = false;
             $isKuisLocked = true;
-            if ($m->kuis) {
+            if ($kuisData) {
+                $kuisId = $usePublishedSnapshot ? $kuisData['kuis_id'] : $kuisData->kuis_id;
+                $kuisPassingScore = $usePublishedSnapshot ? (float) ($kuisData['nilai_kelulusan'] ?? 70) : ($kuisData->nilai_kelulusan ?? 70);
                 $isKuisCompleted = $isSyllabus100 || (($pendaftaran && $isApproved) ? \App\Models\RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
-                    ->where('kuis_id', $m->kuis->kuis_id)
-                    ->where(function ($q) use ($m) {
+                    ->where('kuis_id', $kuisId)
+                    ->where(function ($q) use ($kuisPassingScore) {
                         $q->where('apakah_lulus', true)
-                          ->orWhere('nilai', '>=', $m->kuis->nilai_kelulusan ?? 70);
+                          ->orWhere('nilai', '>=', $kuisPassingScore);
                     })
                     ->exists() : false);
-                
+
                 // Kuis terbuka jika seluruh materi pada modul ini sudah dibaca atau kursus sudah 100%
                 $isKuisLocked = $isCourseLockedReview || !$isApproved || (!$isSyllabus100 && !$isKuisCompleted && ($isModuleLocked || !$allMateriInThisModulDone));
             }
 
-            $kuisBerbobot = $m->kuisBerbobot ?? ($m->semuaKuis ? $m->semuaKuis->where('tipe_kuis', 'kuis_berbobot')->first() : null);
+            $kuisBerbobot = $usePublishedSnapshot
+                ? ($m['kuis_berbobot'] ?? null)
+                : ($m->kuisBerbobot ?? ($m->semuaKuis ? $m->semuaKuis->where('tipe_kuis', 'kuis_berbobot')->first() : null));
             $isKuisBerbobotCompleted = false;
             $isKuisBerbobotLocked = true;
             if ($kuisBerbobot) {
+                $kbId = $usePublishedSnapshot ? $kuisBerbobot['kuis_id'] : $kuisBerbobot->kuis_id;
                 $isKuisBerbobotCompleted = $isSyllabus100 || (($pendaftaran && $isApproved) ? \App\Models\RiwayatKuis::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
-                    ->where('kuis_id', $kuisBerbobot->kuis_id)
+                    ->where('kuis_id', $kbId)
                     ->exists() : false);
-                
+
                 $isKuisBerbobotLocked = $isCourseLockedReview || !$isApproved || (!$isSyllabus100 && !$isKuisBerbobotCompleted && ($isModuleLocked || !$allMateriInThisModulDone));
             }
 
             // Status kelulusan modul untuk menentukan apakah modul berikutnya terbuka
             $isModuleQuizPassed = true;
-            if ($m->kuis) {
+            if ($kuisData) {
                 $isModuleQuizPassed = $isModuleQuizPassed && $isKuisCompleted;
             }
             if ($kuisBerbobot) {
@@ -164,26 +195,30 @@ class CourseDetailController extends Controller
             $isPreviousModulePassed = $isSyllabus100 || ($allMateriInThisModulDone && $isModuleQuizPassed);
 
             return [
-                'modul_id' => $m->modul_id,
-                'judul' => $m->judul_modul,
-                'urutan' => $m->urutan,
+                'modul_id' => $usePublishedSnapshot ? $m['modul_id'] : $m->modul_id,
+                'judul' => $usePublishedSnapshot ? ($m['judul_modul'] ?? '') : $m->judul_modul,
+                'urutan' => $usePublishedSnapshot ? (int) ($m['urutan'] ?? 0) : $m->urutan,
                 'is_locked' => $isModuleLocked,
                 'materi' => $materiList,
-                'kuis' => $m->kuis ? [
-                    'kuis_id' => $m->kuis->kuis_id,
-                    'judul' => $m->kuis->judul_kuis,
-                    'durasi' => $m->kuis->durasi_menit,
+                'kuis' => $kuisData ? [
+                    'kuis_id' => $usePublishedSnapshot ? $kuisData['kuis_id'] : $kuisData->kuis_id,
+                    'judul' => $usePublishedSnapshot ? ($kuisData['judul_kuis'] ?? '') : $kuisData->judul_kuis,
+                    'durasi' => $usePublishedSnapshot ? (int) ($kuisData['durasi_menit'] ?? 0) : $kuisData->durasi_menit,
                     'is_completed' => $isKuisCompleted,
                     'is_locked' => $isKuisLocked,
-                    'tipe_soal_list' => $m->kuis->soalKuis ? $m->kuis->soalKuis->pluck('tipe_soal')->unique()->values()->all() : []
+                    'tipe_soal_list' => $usePublishedSnapshot
+                        ? ($kuisData['tipe_soal_list'] ?? [])
+                        : ($kuisData->soalKuis ? $kuisData->soalKuis->pluck('tipe_soal')->unique()->values()->all() : [])
                 ] : null,
                 'kuis_berbobot' => $kuisBerbobot ? [
-                    'kuis_id' => $kuisBerbobot->kuis_id,
-                    'judul' => $kuisBerbobot->judul_kuis,
-                    'durasi' => $kuisBerbobot->durasi_menit,
+                    'kuis_id' => $usePublishedSnapshot ? $kuisBerbobot['kuis_id'] : $kuisBerbobot->kuis_id,
+                    'judul' => $usePublishedSnapshot ? ($kuisBerbobot['judul_kuis'] ?? '') : $kuisBerbobot->judul_kuis,
+                    'durasi' => $usePublishedSnapshot ? (int) ($kuisBerbobot['durasi_menit'] ?? 0) : $kuisBerbobot->durasi_menit,
                     'is_completed' => $isKuisBerbobotCompleted,
                     'is_locked' => $isKuisBerbobotLocked,
-                    'tipe_soal_list' => $kuisBerbobot->soalKuis ? $kuisBerbobot->soalKuis->pluck('tipe_soal')->unique()->values()->all() : []
+                    'tipe_soal_list' => $usePublishedSnapshot
+                        ? ($kuisBerbobot['tipe_soal_list'] ?? [])
+                        : ($kuisBerbobot->soalKuis ? $kuisBerbobot->soalKuis->pluck('tipe_soal')->unique()->values()->all() : [])
                 ] : null
             ];
         });
@@ -223,20 +258,20 @@ class CourseDetailController extends Controller
             }
         }
 
-        $jplVal = $jpDet ? $jpDet->jp_final : 0;
+        $jplVal = $publishedMeta['jpl'] ?? ($jpDet ? $jpDet->jp_final : 0);
         $cooldownInfo = ($pendaftaran && $isPostTestCompleted)
             ? \App\Services\KpkCertificateCooldown::evaluate($pembelajaran, $pendaftaran, $sertifikatModel)
             : null;
 
         $data = [
             'pembelajaran_id' => $pembelajaran->pembelajaran_id,
-            'judul' => $pembelajaran->judul_pembelajaran,
-            'deskripsi' => $pembelajaran->deskripsi,
-            'kategori_id' => $pembelajaran->kategori_id,
-            'kategori' => $pembelajaran->kategori,
-            'status' => $pembelajaran->status,
-            'butuh_persetujuan' => (bool) $pembelajaran->butuh_persetujuan,
-            'wajib_kode_akses' => (bool) ($pembelajaran->wajib_kode_akses && !empty($pembelajaran->kode_akses)),
+            'judul' => $publishedMeta['judul_pembelajaran'],
+            'deskripsi' => $publishedMeta['deskripsi'],
+            'kategori_id' => $publishedMeta['kategori_id'],
+            'kategori' => $publishedMeta['kategori'],
+            'status' => $pembelajaran->hasPublishedVersion() ? 'dipublikasikan' : $pembelajaran->status,
+            'butuh_persetujuan' => $publishedMeta['butuh_persetujuan'],
+            'wajib_kode_akses' => $publishedMeta['wajib_kode_akses'],
             'is_locked_review' => $isCourseLockedReview || $isPendingAccess || $isRejectedAccess,
             'lock_reason' => $lockReason,
             'jpl' => $jplVal,
@@ -247,26 +282,26 @@ class CourseDetailController extends Controller
             'progress' => $isPostTestCompleted ? 100 : ($pendaftaran->persentase_progres ?? 0),
             'kuesioner_selesai' => $sudahMengisiKuesioner,
             'modul' => $mappedModul,
-            'post_test' => $pembelajaran->postTest ? [
-                'post_test_id' => $pembelajaran->postTest->post_test_id,
+            'post_test' => $activePostTest ? [
+                'post_test_id' => $activePostTest->post_test_id,
                 'judul' => 'Post Test Akhir Pelatihan',
-                'durasi' => $pembelajaran->postTest->durasi_menit,
+                'durasi' => $activePostTest->durasi_menit,
                 'is_completed' => $isPostTestCompleted,
                 'is_locked' => $isCourseLockedReview || !$isApproved || ((($pendaftaran->persentase_progres ?? 0) < 100) && !$isPostTestCompleted),
                 'result_data' => $isPostTestCompleted ? [
                     'nilai' => $passedPostTest ? (float) $passedPostTest->nilai : 100,
                     'apakah_lulus' => true,
                     'percobaan_ke' => $passedPostTest ? (int) $passedPostTest->percobaan_ke : 1,
-                    'maks_percobaan' => (int) $pembelajaran->postTest->maks_percobaan,
-                    'sisa_percobaan' => $pembelajaran->postTest->maks_percobaan > 0
-                        ? max(0, $pembelajaran->postTest->maks_percobaan - ($passedPostTest ? (int) $passedPostTest->percobaan_ke : 1))
+                    'maks_percobaan' => (int) $activePostTest->maks_percobaan,
+                    'sisa_percobaan' => $activePostTest->maks_percobaan > 0
+                        ? max(0, $activePostTest->maks_percobaan - ($passedPostTest ? (int) $passedPostTest->percobaan_ke : 1))
                         : null,
-                    'tanpa_batas' => $pembelajaran->postTest->maks_percobaan == 0,
+                    'tanpa_batas' => $activePostTest->maks_percobaan == 0,
                     'sudah_mengisi_kuesioner' => $sudahMengisiKuesioner,
                     'sertifikat' => [
                         'sertifikat_id' => $sertifikatModel->sertifikat_id ?? null,
                         'nomor_sertifikat' => $sertifikatModel->nomor_sertifikat ?? null,
-                        'judul_pembelajaran' => $pembelajaran->judul_pembelajaran,
+                        'judul_pembelajaran' => $publishedMeta['judul_pembelajaran'],
                         'nama_peserta' => $user->nama_lengkap,
                         'nip' => $user->nip,
                         'jpl' => $jplVal,
@@ -301,7 +336,7 @@ class CourseDetailController extends Controller
         $user = $request->user();
 
         $pembelajaran = Pembelajaran::find($id);
-        if ($pembelajaran && $pembelajaran->status !== 'dipublikasikan') {
+        if ($pembelajaran && !$pembelajaran->hasPublishedVersion()) {
             return response()->json([
                 'message' => 'Materi tidak dapat diselesaikan karena kursus sedang dalam proses peninjauan pembaruan oleh Admin BKPSDM.'
             ], 400);

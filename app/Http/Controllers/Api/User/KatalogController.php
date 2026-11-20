@@ -47,8 +47,6 @@ class KatalogController extends Controller
 
         $query = Pembelajaran::where(function($q) {
                 $q->where('status', 'dipublikasikan')
-                  ->orWhere('status', 'menunggu_approval')
-                  ->orWhere('status', 'ditolak')
                   ->orWhereNotNull('dipublikasikan_pada');
             })
             ->whereIn('komunitas_id', $joinedKomunitasIds)
@@ -100,17 +98,11 @@ class KatalogController extends Controller
             ->keyBy('pembelajaran_id');
 
         $items = $pembelajaran->getCollection()->map(function ($item) use ($userPendaftarans) {
-            $jp = $item->pembelajaranJp->first();
-            $isLockedReview = $item->status !== 'dipublikasikan';
+            $meta = $item->getPublishedMetadata();
+            $isLockedReview = !$item->hasPublishedVersion();
             $lockReason = null;
             if ($isLockedReview) {
-                if ($item->status === 'ditolak') {
-                    $lockReason = 'Kursus ini sedang dalam revisi konten dan menunggu peninjauan ulang oleh Admin BKPSDM';
-                } elseif ($item->status === 'menunggu_approval') {
-                    $lockReason = 'Materi pembelajaran sedang dalam pembaruan dan menunggu approval Admin BKPSDM';
-                } else {
-                    $lockReason = 'Kursus ini sedang dalam pembaruan konten dan menunggu approval Admin BKPSDM';
-                }
+                $lockReason = 'Kursus ini sedang dalam peninjauan konten oleh Admin BKPSDM';
             }
 
             $pendaftaranUser = $userPendaftarans->get($item->pembelajaran_id);
@@ -121,21 +113,21 @@ class KatalogController extends Controller
                 'id' => $item->pembelajaran_id,
                 'komunitas_id' => $item->komunitas_id,
                 'nama_komunitas' => $item->komunitas->nama_komunitas ?? '-',
-                'image' => $item->thumbnail_url,
-                'thumbnail_url' => $item->thumbnail_url,
-                'kategori_id' => $item->kategori_id,
-                'category' => $item->kategoriKursus?->nama_kategori ?? $item->kategori ?? 'Lainnya',
-                'title' => $item->judul_pembelajaran,
-                'description' => $item->deskripsi,
-                'jpl' => $jp ? ($jp->jp_final ?? $jp->jp_dihitung_sistem ?? 0) : 0,
-                'modules' => $item->modul_count,
-                'butuh_persetujuan' => (bool) $item->butuh_persetujuan,
-                'wajib_kode_akses' => (bool) ($item->wajib_kode_akses && !empty($item->kode_akses)),
+                'image' => $meta['thumbnail_url'],
+                'thumbnail_url' => $meta['thumbnail_url'],
+                'kategori_id' => $meta['kategori_id'],
+                'category' => $meta['kategori'],
+                'title' => $meta['judul_pembelajaran'],
+                'description' => $meta['deskripsi'],
+                'jpl' => $meta['jpl'],
+                'modules' => $meta['modul_count'],
+                'butuh_persetujuan' => $meta['butuh_persetujuan'],
+                'wajib_kode_akses' => $meta['wajib_kode_akses'],
                 'isEnrolled' => $isEnrolled,
                 'request_status' => $statusPersetujuan, // 'menunggu' | 'disetujui' | 'ditolak' | null
                 'catatan_request' => $pendaftaranUser?->catatan_request,
                 'catatan_persetujuan' => $pendaftaranUser?->catatan_persetujuan,
-                'status' => $item->status,
+                'status' => $item->hasPublishedVersion() ? 'dipublikasikan' : $item->status,
                 'is_locked_review' => $isLockedReview,
                 'lock_reason' => $lockReason,
             ];
@@ -160,7 +152,7 @@ class KatalogController extends Controller
             return response()->json(['message' => 'Pembelajaran tidak ditemukan'], 404);
         }
 
-        if ($pembelajaran->status !== 'dipublikasikan') {
+        if (!$pembelajaran->hasPublishedVersion()) {
             return response()->json([
                 'message' => 'Pembelajaran ini sedang dalam peninjauan materi oleh Admin BKPSDM. Pendaftaran sementara terkunci.'
             ], 400);

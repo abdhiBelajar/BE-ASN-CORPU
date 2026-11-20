@@ -19,6 +19,7 @@ class Pembelajaran extends Model
     protected $casts = [
         'butuh_persetujuan' => 'boolean',
         'wajib_kode_akses' => 'boolean',
+        'published_snapshot' => 'array',
     ];
 
     protected $appends = ['thumbnail_url'];
@@ -117,6 +118,166 @@ class Pembelajaran extends Model
 
     public function moduls() {
         return $this->hasMany(Modul::class, 'pembelajaran_id', 'pembelajaran_id')->orderBy('urutan');
+    }
+
+    public function hasPublishedVersion(): bool
+    {
+        return $this->status === 'dipublikasikan' || $this->dipublikasikan_pada !== null;
+    }
+
+    public function shouldServePublishedSnapshot(): bool
+    {
+        return $this->status !== 'dipublikasikan'
+            && $this->dipublikasikan_pada !== null
+            && is_array($this->published_snapshot)
+            && !empty($this->published_snapshot);
+    }
+
+    public function buildPublishedSnapshot(): array
+    {
+        $fresh = self::with([
+            'kategoriKursus',
+            'komunitas:komunitas_id,nama_komunitas,rumpun_jabatan',
+            'pembelajaranJp',
+            'postTest',
+            'modul' => function ($q) {
+                $q->orderBy('urutan', 'asc')->with([
+                    'materi' => function ($mq) {
+                        $mq->orderBy('urutan', 'asc')->with('preTest.soalKuis');
+                    },
+                    'kuis.soalKuis',
+                    'kuisBerbobot.soalKuis',
+                    'semuaKuis.soalKuis',
+                ]);
+            },
+        ])->find($this->pembelajaran_id);
+
+        if (!$fresh) {
+            return [];
+        }
+
+        $jp = $fresh->pembelajaranJp->first();
+        $jpl = $jp ? (float) ($jp->jp_final ?? $jp->jp_dihitung_sistem ?? 0) : 0;
+
+        $mappedModuls = $fresh->modul->map(function ($m) {
+            $kuisBerbobot = $m->kuisBerbobot ?? ($m->semuaKuis ? $m->semuaKuis->where('tipe_kuis', 'kuis_berbobot')->first() : null);
+
+            return [
+                'modul_id' => $m->modul_id,
+                'judul_modul' => $m->judul_modul,
+                'urutan' => (int) $m->urutan,
+                'materi' => $m->materi->map(function ($mat) {
+                    $preTest = $mat->preTest;
+                    return [
+                        'materi_id' => $mat->materi_id,
+                        'judul_materi' => $mat->judul_materi,
+                        'deskripsi' => $mat->deskripsi,
+                        'tipe_materi' => $mat->tipe_materi,
+                        'urutan' => (int) $mat->urutan,
+                        'tautan_atau_berkas' => $mat->tautan_atau_berkas,
+                        'durasi_menit' => max(1, (int) ($mat->durasi_menit ?: 1)),
+                        'gunakan_tombol_selesai' => $mat->gunakan_tombol_selesai !== null ? (bool) $mat->gunakan_tombol_selesai : true,
+                        'waktu_muncul_tombol_menit' => max(1, (int) ($mat->waktu_muncul_tombol_menit ?: ($mat->durasi_menit ?: 1))),
+                        'pre_test' => $preTest ? [
+                            'kuis_id' => $preTest->kuis_id,
+                            'judul_kuis' => $preTest->judul_kuis,
+                            'durasi_menit' => (int) $preTest->durasi_menit,
+                            'tipe_soal_list' => $preTest->soalKuis ? $preTest->soalKuis->pluck('tipe_soal')->unique()->values()->all() : [],
+                        ] : null,
+                    ];
+                })->values()->all(),
+                'kuis' => $m->kuis ? [
+                    'kuis_id' => $m->kuis->kuis_id,
+                    'judul_kuis' => $m->kuis->judul_kuis,
+                    'durasi_menit' => (int) $m->kuis->durasi_menit,
+                    'nilai_kelulusan' => (float) ($m->kuis->nilai_kelulusan ?? 70),
+                    'tipe_soal_list' => $m->kuis->soalKuis ? $m->kuis->soalKuis->pluck('tipe_soal')->unique()->values()->all() : [],
+                ] : null,
+                'kuis_berbobot' => $kuisBerbobot ? [
+                    'kuis_id' => $kuisBerbobot->kuis_id,
+                    'judul_kuis' => $kuisBerbobot->judul_kuis,
+                    'durasi_menit' => (int) $kuisBerbobot->durasi_menit,
+                    'tipe_soal_list' => $kuisBerbobot->soalKuis ? $kuisBerbobot->soalKuis->pluck('tipe_soal')->unique()->values()->all() : [],
+                ] : null,
+            ];
+        })->values()->all();
+
+        return [
+            'judul_pembelajaran' => $fresh->judul_pembelajaran,
+            'deskripsi' => $fresh->deskripsi,
+            'kategori_id' => $fresh->kategori_id,
+            'kategori' => $fresh->kategoriKursus?->nama_kategori ?? $fresh->kategori ?? 'Pengembangan Kompetensi',
+            'capaian_pembelajaran' => $fresh->capaian_pembelajaran,
+            'nama_narasumber' => $fresh->nama_narasumber,
+            'nilai_kelulusan' => (float) $fresh->nilai_kelulusan,
+            'butuh_persetujuan' => (bool) $fresh->butuh_persetujuan,
+            'wajib_kode_akses' => (bool) ($fresh->wajib_kode_akses && !empty($fresh->kode_akses)),
+            'kode_akses' => $fresh->kode_akses,
+            'thumbnail' => $fresh->thumbnail,
+            'thumbnail_url' => $fresh->thumbnail_url,
+            'jpl' => $jpl,
+            'modul_count' => count($mappedModuls),
+            'modul' => $mappedModuls,
+            'post_test' => $fresh->postTest ? [
+                'post_test_id' => $fresh->postTest->post_test_id,
+                'durasi_menit' => (int) $fresh->postTest->durasi_menit,
+                'nilai_kelulusan' => (float) $fresh->postTest->nilai_kelulusan,
+                'maks_percobaan' => (int) $fresh->postTest->maks_percobaan,
+            ] : null,
+            'captured_at' => now()->toIso8601String(),
+        ];
+    }
+
+    public function capturePublishedSnapshot(bool $onlyIfMissing = false): void
+    {
+        if ($onlyIfMissing && is_array($this->published_snapshot) && !empty($this->published_snapshot)) {
+            return;
+        }
+
+        $snapshot = $this->buildPublishedSnapshot();
+        if (!empty($snapshot)) {
+            self::where('pembelajaran_id', $this->pembelajaran_id)->update([
+                'published_snapshot' => json_encode($snapshot),
+            ]);
+            $this->setAttribute('published_snapshot', $snapshot);
+        }
+    }
+
+    public function getPublishedMetadata(): array
+    {
+        $jp = $this->relationLoaded('pembelajaranJp') ? $this->pembelajaranJp->first() : $this->pembelajaranJp()->first();
+        $liveJpl = $jp ? (float) ($jp->jp_final ?? $jp->jp_dihitung_sistem ?? 0) : 0;
+        $liveCategory = $this->kategoriKursus?->nama_kategori ?? $this->kategori ?? 'Lainnya';
+        $liveModulCount = $this->modul_count ?? ($this->relationLoaded('modul') ? $this->modul->count() : $this->modul()->count());
+
+        if ($this->shouldServePublishedSnapshot()) {
+            $snap = $this->published_snapshot;
+            return [
+                'judul_pembelajaran' => $snap['judul_pembelajaran'] ?? $this->judul_pembelajaran,
+                'deskripsi' => $snap['deskripsi'] ?? $this->deskripsi,
+                'kategori_id' => $snap['kategori_id'] ?? $this->kategori_id,
+                'kategori' => $snap['kategori'] ?? $liveCategory,
+                'thumbnail_url' => $snap['thumbnail_url'] ?? $this->thumbnail_url,
+                'jpl' => array_key_exists('jpl', $snap) ? (float) $snap['jpl'] : $liveJpl,
+                'modul_count' => array_key_exists('modul_count', $snap) ? (int) $snap['modul_count'] : (int) $liveModulCount,
+                'butuh_persetujuan' => array_key_exists('butuh_persetujuan', $snap) ? (bool) $snap['butuh_persetujuan'] : (bool) $this->butuh_persetujuan,
+                'wajib_kode_akses' => array_key_exists('wajib_kode_akses', $snap) ? (bool) $snap['wajib_kode_akses'] : (bool) ($this->wajib_kode_akses && !empty($this->kode_akses)),
+                'kode_akses' => array_key_exists('kode_akses', $snap) ? $snap['kode_akses'] : $this->kode_akses,
+            ];
+        }
+
+        return [
+            'judul_pembelajaran' => $this->judul_pembelajaran,
+            'deskripsi' => $this->deskripsi,
+            'kategori_id' => $this->kategori_id,
+            'kategori' => $liveCategory,
+            'thumbnail_url' => $this->thumbnail_url,
+            'jpl' => $liveJpl,
+            'modul_count' => (int) $liveModulCount,
+            'butuh_persetujuan' => (bool) $this->butuh_persetujuan,
+            'wajib_kode_akses' => (bool) ($this->wajib_kode_akses && !empty($this->kode_akses)),
+            'kode_akses' => $this->kode_akses,
+        ];
     }
 
     public function pembelajaranJp()

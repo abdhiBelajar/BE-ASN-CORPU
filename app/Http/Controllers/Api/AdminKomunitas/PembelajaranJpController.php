@@ -22,6 +22,7 @@ class PembelajaranJpController extends Controller
 
         $pembelajaran = \App\Models\Pembelajaran::find($pembelajaran_id);
         if ($pembelajaran && $pembelajaran->status === 'dipublikasikan') {
+            $pembelajaran->capturePublishedSnapshot(false);
             $pembelajaran->update(['status' => 'draft']);
         }
 

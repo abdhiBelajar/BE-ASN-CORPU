@@ -65,17 +65,17 @@ class MyCourseController extends Controller
         }
 
         $items = $pendaftaran->map(function($item) {
-            $jp = $item->pembelajaran->pembelajaranJp->first();
+            $meta = $item->pembelajaran->getPublishedMetadata();
             return [
                 'pendaftaran_id' => $item->pendaftaran_id,
                 'pembelajaran_id' => $item->pembelajaran_id,
-                'image' => $item->pembelajaran->thumbnail_url,
-                'thumbnail_url' => $item->pembelajaran->thumbnail_url,
-                'category' => $item->pembelajaran->kategori ?? 'Lainnya',
-                'title' => $item->pembelajaran->judul_pembelajaran,
-                'description' => $item->pembelajaran->deskripsi,
-                'jpl' => $jp ? $jp->jp_final : 0,
-                'modules' => $item->pembelajaran->modul_count,
+                'image' => $meta['thumbnail_url'],
+                'thumbnail_url' => $meta['thumbnail_url'],
+                'category' => $meta['kategori'],
+                'title' => $meta['judul_pembelajaran'],
+                'description' => $meta['deskripsi'],
+                'jpl' => $meta['jpl'],
+                'modules' => $meta['modul_count'],
                 'progress' => $item->persentase_progres,
                 'status' => $item->status_pendaftaran,
                 'terdaftar_pada' => $item->terdaftar_pada

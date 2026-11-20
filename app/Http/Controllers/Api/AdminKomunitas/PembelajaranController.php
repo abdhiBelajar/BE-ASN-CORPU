@@ -246,6 +246,11 @@ class PembelajaranController extends Controller
             }
         }
 
+        // Jika kursus sedang dipublikasikan, simpan snapshot versi terpublikasi SEBELUM revisi diterapkan
+        if ($pembelajaran->status === 'dipublikasikan') {
+            $pembelajaran->capturePublishedSnapshot(false);
+        }
+
         // Jika kursus pernah dipublikasikan atau ditolak, saat diedit otomatis kembali menjadi menunggu_approval
         if ($pembelajaran->status === 'dipublikasikan' || $pembelajaran->status === 'ditolak' || $pembelajaran->dipublikasikan_pada !== null) {
             $updateData['status'] = 'menunggu_approval';

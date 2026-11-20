@@ -97,6 +97,9 @@ class ValidasiPembelajaranController extends Controller
                     'dipublikasikan_pada' => now()
                 ]);
 
+                // Simpan snapshot versi terpublikasi terbaru agar revisi berikutnya yang belum disetujui/ditolak tidak mengubah tampilan peserta
+                $pembelajaran->capturePublishedSnapshot(false);
+
                 // Sinkronisasi status dan progres peserta tanpa menghapus arsip riwayat kelulusan
                 \App\Services\CourseProgressService::syncCourseParticipants($pembelajaran->pembelajaran_id);
             } else {

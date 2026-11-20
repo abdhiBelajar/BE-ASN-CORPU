@@ -41,6 +41,9 @@ class ModulController extends Controller
 
         $pembelajaran = \App\Models\Pembelajaran::find($pembelajaran_id);
         if ($pembelajaran && ($pembelajaran->status === 'dipublikasikan' || $pembelajaran->dipublikasikan_pada !== null)) {
+            if ($pembelajaran->status === 'dipublikasikan') {
+                $pembelajaran->capturePublishedSnapshot(false);
+            }
             $pembelajaran->update(['status' => 'menunggu_approval']);
             \App\Models\ValidasiPembelajaran::updateOrCreate(
                 ['pembelajaran_id' => $pembelajaran->pembelajaran_id],
@@ -141,6 +144,9 @@ class ModulController extends Controller
 
         $pembelajaran = \App\Models\Pembelajaran::find($modul->pembelajaran_id);
         if ($pembelajaran && ($pembelajaran->status === 'dipublikasikan' || $pembelajaran->dipublikasikan_pada !== null)) {
+            if ($pembelajaran->status === 'dipublikasikan') {
+                $pembelajaran->capturePublishedSnapshot(false);
+            }
             $pembelajaran->update(['status' => 'menunggu_approval']);
             \App\Models\ValidasiPembelajaran::updateOrCreate(
                 ['pembelajaran_id' => $pembelajaran->pembelajaran_id],
@@ -224,6 +230,9 @@ class ModulController extends Controller
         $pembelajaranId = $modul->pembelajaran_id;
         $pembelajaran = \App\Models\Pembelajaran::find($pembelajaranId);
         if ($pembelajaran && ($pembelajaran->status === 'dipublikasikan' || $pembelajaran->dipublikasikan_pada !== null)) {
+            if ($pembelajaran->status === 'dipublikasikan') {
+                $pembelajaran->capturePublishedSnapshot(false);
+            }
             $pembelajaran->update(['status' => 'menunggu_approval']);
             \App\Models\ValidasiPembelajaran::updateOrCreate(
                 ['pembelajaran_id' => $pembelajaran->pembelajaran_id],
