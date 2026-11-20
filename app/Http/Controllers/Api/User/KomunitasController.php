@@ -22,12 +22,16 @@ class KomunitasController extends Controller
         $joinedKomunitasIds = $user->komunitas()->pluck('komunitas.komunitas_id')->toArray();
 
         $userRumpun = $user->rumpun_jabatan;
+        $isJptOrAdmin = ($userRumpun === 'JPT')
+            || in_array($user->peran, ['root', 'admin_bkpsdm'])
+            || in_array('root', (array) $user->roles_list, true)
+            || in_array('admin_bkpsdm', (array) $user->roles_list, true);
         $totalPenggunaAktif = Pengguna::where('status', 'aktif')->count();
 
         // Urutkan agar Komunitas Umum tampil pertama
         $sortedKomunitas = $komunitas->sortBy(fn ($k) => $k->isUmum() ? 0 : 1)->values();
 
-        $data = $sortedKomunitas->map(function ($k) use ($joinedKomunitasIds, $userRumpun, $totalPenggunaAktif) {
+        $data = $sortedKomunitas->map(function ($k) use ($joinedKomunitasIds, $userRumpun, $isJptOrAdmin, $totalPenggunaAktif) {
             $isUmum = $k->isUmum();
 
             if ($isUmum) {
@@ -35,8 +39,9 @@ class KomunitasController extends Controller
                 $isJoined = true;
                 $members = $totalPenggunaAktif;
             } else {
-                // User hanya dapat memilih/join komunitas yang sesuai dengan rumpun jabatannya
-                $canJoin = empty($userRumpun) || ($k->rumpun_jabatan === $userRumpun);
+                // User hanya dapat memilih/join komunitas yang sesuai dengan rumpun jabatannya.
+                // Pengecualian: JPT (Jabatan Pimpinan Tinggi) dan Admin dapat memilih/join seluruh komunitas.
+                $canJoin = empty($userRumpun) || $isJptOrAdmin || ($k->rumpun_jabatan === $userRumpun);
                 $isJoined = in_array($k->komunitas_id, $joinedKomunitasIds);
                 $members = max((int)$k->anggota_count, (int)($k->jumlah_anggota ?? 0));
             }
@@ -88,7 +93,13 @@ class KomunitasController extends Controller
         }
 
         // Validasi batasan rumpun jabatan (PRD PST-2, Bab 5)
-        if (!empty($user->rumpun_jabatan) && $komunitas->rumpun_jabatan !== $user->rumpun_jabatan) {
+        // JPT dan Admin dapat bergabung ke seluruh komunitas
+        $isJptOrAdmin = ($user->rumpun_jabatan === 'JPT')
+            || in_array($user->peran, ['root', 'admin_bkpsdm'])
+            || in_array('root', (array) $user->roles_list, true)
+            || in_array('admin_bkpsdm', (array) $user->roles_list, true);
+
+        if (!$isJptOrAdmin && !empty($user->rumpun_jabatan) && $komunitas->rumpun_jabatan !== $user->rumpun_jabatan) {
             return response()->json([
                 'message' => 'Anda tidak memiliki akses untuk bergabung ke komunitas di luar rumpun jabatan Anda (' . $user->rumpun_jabatan . ').'
             ], 403);

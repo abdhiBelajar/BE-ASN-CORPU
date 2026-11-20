@@ -221,7 +221,7 @@ class DashboardController extends Controller
                     'jabatan' => $user->jabatan ?: 'Pegawai ASN',
                     'unit_kerja' => $user->unit_kerja ?: 'Pemerintah Kabupaten Buleleng',
                     'email' => $user->email,
-                    'rumpun_jabatan' => $user->rumpun_jabatan ?: 'JP',
+                    'rumpun_jabatan' => $user->rumpun_jabatan,
                     'peran' => $user->peran,
                     'roles' => $user->roles_list,
                 ],

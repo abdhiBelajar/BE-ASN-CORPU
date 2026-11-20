@@ -30,8 +30,28 @@ class KatalogController extends Controller
 
         $joinedKomunitasIds = $joinedKomunitas->pluck('komunitas_id')->map(fn ($v) => (int) $v)->toArray();
 
-        // Jika user belum bergabung ke komunitas mana pun, katalog tidak menampilkan pembelajaran
-        if (empty($joinedKomunitasIds)) {
+        $isJptOrAdmin = ($user->rumpun_jabatan === 'JPT')
+            || in_array($user->peran, ['root', 'admin_bkpsdm'])
+            || in_array('root', (array) $user->roles_list, true)
+            || in_array('admin_bkpsdm', (array) $user->roles_list, true);
+
+        // Cek ketersediaan kursus umum atau KPK yang dapat diakses publik
+        $hasPublicCourses = Pembelajaran::where(function($q) {
+                $q->where('status', 'dipublikasikan')
+                  ->orWhereNotNull('dipublikasikan_pada');
+            })->where(function($q) use ($komunitasUmum) {
+                if ($komunitasUmum) {
+                    $q->where('komunitas_id', $komunitasUmum->komunitas_id);
+                }
+                $q->orWhere('judul_pembelajaran', 'like', '%KPK%')
+                  ->orWhere('judul_pembelajaran', 'like', '%ACLC%')
+                  ->orWhere('judul_pembelajaran', 'like', '%Korupsi%')
+                  ->orWhere('kategori', 'like', '%KPK%')
+                  ->orWhere('kategori', 'like', '%Korupsi%');
+            })->exists();
+
+        // Jika user belum bergabung ke komunitas mana pun, bukan JPT/Admin, dan tidak ada kursus umum/KPK
+        if (empty($joinedKomunitasIds) && !$isJptOrAdmin && !$hasPublicCourses) {
             return response()->json([
                 'message' => 'Anda belum bergabung dengan komunitas manapun. Silakan bergabung dengan komunitas terlebih dahulu.',
                 'has_joined_community' => false,
@@ -49,9 +69,22 @@ class KatalogController extends Controller
                 $q->where('status', 'dipublikasikan')
                   ->orWhereNotNull('dipublikasikan_pada');
             })
-            ->whereIn('komunitas_id', $joinedKomunitasIds)
             ->withCount('modul')
             ->with(['pembelajaranJp', 'komunitas:komunitas_id,nama_komunitas,rumpun_jabatan', 'kategoriKursus']);
+
+        // Batasi tampilan komunitas hanya untuk yang di-join peserta biasa, namun kursus KPK selalu ditampilkan
+        if (!$isJptOrAdmin) {
+            $query->where(function($q) use ($joinedKomunitasIds) {
+                if (!empty($joinedKomunitasIds)) {
+                    $q->whereIn('komunitas_id', $joinedKomunitasIds);
+                }
+                $q->orWhere('judul_pembelajaran', 'like', '%KPK%')
+                  ->orWhere('judul_pembelajaran', 'like', '%ACLC%')
+                  ->orWhere('judul_pembelajaran', 'like', '%Korupsi%')
+                  ->orWhere('kategori', 'like', '%KPK%')
+                  ->orWhere('kategori', 'like', '%Korupsi%');
+            });
+        }
 
         // Filter komunitas spesifik (jika dipilih)
         if ($request->filled('komunitas_id') && $request->komunitas_id !== 'all') {
@@ -160,21 +193,23 @@ class KatalogController extends Controller
 
         $komunitas = $pembelajaran->komunitas;
         $isUmum = $komunitas && $komunitas->isUmum();
+        $isKpk = $pembelajaran->isKpkCourse();
+        $isJptOrAdmin = ($user->rumpun_jabatan === 'JPT')
+            || in_array($user->peran, ['root', 'admin_bkpsdm'])
+            || in_array('root', (array) $user->roles_list, true)
+            || in_array('admin_bkpsdm', (array) $user->roles_list, true);
 
-        // Validasi: Peserta HARUS sudah bergabung ke komunitas penyelenggara (kecuali Komunitas Umum)
-        if (!$isUmum) {
+        // Validasi: Peserta HARUS sudah bergabung ke komunitas penyelenggara
+        // Pengecualian hak akses terbuka:
+        // 1. Komunitas Umum ($isUmum) - terbuka untuk seluruh ASN lintas rumpun
+        // 2. Kursus KPK / Anti Korupsi ($isKpk) - terbuka untuk seluruh ASN tanpa batas komunitas
+        // 3. Pejabat Pimpinan Tinggi (JPT) dan Admin BKPSDM/Root ($isJptOrAdmin)
+        if (!$isUmum && !$isKpk && !$isJptOrAdmin) {
             $isMember = $user->komunitas()->where('komunitas_pengguna.komunitas_id', $pembelajaran->komunitas_id)->exists();
             if (!$isMember) {
                 $namaKomunitas = $komunitas->nama_komunitas ?? 'komunitas terkait';
                 return response()->json([
                     'message' => 'Anda harus bergabung dengan "' . $namaKomunitas . '" terlebih dahulu sebelum dapat mendaftar pelatihan ini.'
-                ], 403);
-            }
-
-            // Validasi batas rumpun jabatan (PRD PST-2, Bab 5)
-            if (!empty($user->rumpun_jabatan) && $komunitas && $komunitas->rumpun_jabatan !== $user->rumpun_jabatan) {
-                return response()->json([
-                    'message' => 'Anda tidak memiliki akses untuk mendaftar pembelajaran di luar rumpun jabatan Anda (' . $user->rumpun_jabatan . ').'
                 ], 403);
             }
         }
