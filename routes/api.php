@@ -36,8 +36,9 @@ Route::get('/kategori-kursus', [KategoriKursusController::class, 'index']);
 Route::get('/webview-proxy', [\App\Http\Controllers\Api\WebviewProxyController::class, 'proxy'])
     ->middleware('throttle:30,1');
 
-// Register Komunitas & Master Dropdown
+// Register Komunitas & Master Dropdown & Submissions
 Route::get('/komunitas/available-names', [\App\Http\Controllers\Api\KomunitasRegistrationController::class, 'getAvailableNames']);
+Route::get('/komunitas/submissions', [\App\Http\Controllers\Api\KomunitasRegistrationController::class, 'getSubmissions']);
 Route::post('/komunitas/register', [\App\Http\Controllers\Api\KomunitasRegistrationController::class, 'register'])
     ->middleware('throttle:15,1');
 

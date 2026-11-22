@@ -115,6 +115,58 @@ class KomunitasRegistrationController extends Controller
     }
 
     /**
+     * Mengambil daftar komunitas yang diajukan (tabel ajukan komunitas di Landing Page).
+     */
+    public function getSubmissions(Request $request)
+    {
+        $query = Komunitas::query()
+            ->select([
+                'komunitas_id',
+                'nama_komunitas',
+                'nama_ketua',
+                'nip_ketua',
+                'nama_admin',
+                'nip_admin',
+                'rumpun_jabatan',
+                'jumlah_anggota',
+                'deskripsi',
+                'thumbnail',
+                'status',
+                'dibuat_pada',
+                'disetujui_pada'
+            ])
+            ->whereIn('status', ['menunggu_persetujuan', 'aktif', 'ditolak'])
+            ->orderByDesc('dibuat_pada');
+
+        if ($request->filled('search')) {
+            $search = trim($request->search);
+            $query->where(function ($q) use ($search) {
+                $q->where('nama_komunitas', 'like', "%{$search}%")
+                  ->orWhere('nama_ketua', 'like', "%{$search}%")
+                  ->orWhere('nama_admin', 'like', "%{$search}%")
+                  ->orWhere('nip_ketua', 'like', "%{$search}%")
+                  ->orWhere('nip_admin', 'like', "%{$search}%");
+            });
+        }
+
+        if ($request->filled('rumpun') && $request->rumpun !== 'all') {
+            $query->where('rumpun_jabatan', $request->rumpun);
+        }
+
+        if ($request->filled('status') && $request->status !== 'all') {
+            $query->where('status', $request->status);
+        }
+
+        $perPage = (int) $request->input('per_page', 10);
+        $data = $query->paginate($perPage);
+
+        return response()->json([
+            'success' => true,
+            'data' => $data
+        ]);
+    }
+
+    /**
      * Mendaftarkan komunitas baru dari Form Register Komunitas (Landing Page)
      */
     public function register(Request $request)
