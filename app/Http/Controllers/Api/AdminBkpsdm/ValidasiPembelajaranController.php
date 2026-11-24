@@ -33,6 +33,7 @@ class ValidasiPembelajaranController extends Controller
         $request->validate([
             'status_validasi' => 'required|in:disetujui,ditolak',
             'catatan' => 'nullable|string',
+            'memerlukan_tte' => 'nullable|boolean',
         ]);
 
         return \Illuminate\Support\Facades\DB::transaction(function () use ($request, $pembelajaran_id) {
@@ -91,6 +92,10 @@ class ValidasiPembelajaranController extends Controller
 
             // Update status Pembelajaran
             $statusLama = $pembelajaran->status;
+            if ($request->has('memerlukan_tte')) {
+                $pembelajaran->memerlukan_tte = $request->boolean('memerlukan_tte');
+                $pembelajaran->save();
+            }
             if ($request->status_validasi === 'disetujui') {
                 $pembelajaran->update([
                     'status' => 'dipublikasikan',

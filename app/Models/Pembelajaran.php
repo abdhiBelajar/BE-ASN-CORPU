@@ -19,10 +19,11 @@ class Pembelajaran extends Model
     protected $casts = [
         'butuh_persetujuan' => 'boolean',
         'wajib_kode_akses' => 'boolean',
+        'memerlukan_tte' => 'boolean',
         'published_snapshot' => 'array',
     ];
 
-    protected $appends = ['thumbnail_url'];
+    protected $appends = ['thumbnail_url', 'requires_tte'];
 
     public function getThumbnailUrlAttribute()
     {
@@ -48,6 +49,11 @@ class Pembelajaran extends Model
         }
 
         return 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?q=80&w=2070&auto=format&fit=crop';
+    }
+
+    public function getRequiresTteAttribute(): bool
+    {
+        return $this->requiresTteCooldown();
     }
 
     protected $attributes = [
@@ -104,6 +110,93 @@ class Pembelajaran extends Model
         }
 
         return false;
+    }
+
+    /**
+     * Memeriksa apakah kursus berada pada Komunitas Perbendaharaan atau
+     * Komunitas Badan Layanan Umum Daerah (BLUD) dalam Rumpun Jabatan UMUM.
+     */
+    public function isPerbendaharaanOrBludUmumCourse(): bool
+    {
+        $komunitas = null;
+        if ($this->relationLoaded('komunitas')) {
+            $komunitas = $this->komunitas;
+        } elseif ($this->komunitas_id) {
+            $komunitas = Komunitas::find($this->komunitas_id);
+        }
+
+        if (!$komunitas) {
+            return false;
+        }
+
+        $rumpun = strtoupper(trim((string)($komunitas->rumpun_jabatan ?? '')));
+        if ($rumpun !== Komunitas::RUMPUN_UMUM) {
+            return false;
+        }
+
+        $nama = strtoupper(trim((string)($komunitas->nama_komunitas ?? '')));
+
+        // 1. KOMUNITAS PERBENDAHARAAN
+        $isPerbendaharaan = str_contains($nama, 'PERBENDAHARAAN');
+
+        // 2. KOMUNITAS BADAN LAYANAN UMUM DAERAH (atau BLUD)
+        $isBlud = str_contains($nama, 'BADAN LAYANAN UMUM') || str_contains($nama, 'BLUD');
+
+        return $isPerbendaharaan || $isBlud;
+    }
+
+    /**
+     * Memeriksa apakah kursus memerlukan alur TTE dan masa tunggu (cooldown) 3 hari.
+     * Evaluasi prioritas:
+     * 1. Flag eksplisit true pada kursus (memerlukan_tte = true) -> Wajib TTE & 2 Halaman
+     * 2. Flag eksplisit false pada kursus (memerlukan_tte = false) -> Tidak TTE (1 Halaman Reguler)
+     * 3. Flag komunitas induk jika diset (komunitas->memerlukan_tte = true) -> Wajib TTE
+     * 4. Fallback kompatibilitas: kursus KPK atau Komunitas Perbendaharaan & BLUD (Rumpun UMUM)
+     */
+    public function requiresTteCooldown(): bool
+    {
+        // 1. Prioritaskan flag eksplisit pada kursus jika bernilai true
+        if ($this->memerlukan_tte === true || $this->memerlukan_tte === 1 || $this->memerlukan_tte === '1') {
+            return true;
+        }
+
+        // 2. Jika secara eksplisit dimatikan pada kursus (override false)
+        if ($this->memerlukan_tte === false || $this->memerlukan_tte === 0 || $this->memerlukan_tte === '0') {
+            return false;
+        }
+
+        // 3. Jika null (belum di-override pada kursus), ikuti setting komunitas induknya
+        $komunitas = null;
+        if ($this->relationLoaded('komunitas')) {
+            $komunitas = $this->komunitas;
+        } elseif ($this->komunitas_id) {
+            $komunitas = Komunitas::find($this->komunitas_id);
+        }
+
+        if ($komunitas && (bool)$komunitas->memerlukan_tte) {
+            return true;
+        }
+
+        // 4. Fallback backward-compatibility untuk kursus KPK atau Perbendaharaan/BLUD eksisting
+        return $this->isKpkCourse() || $this->isPerbendaharaanOrBludUmumCourse();
+    }
+
+    /**
+     * Memeriksa apakah sertifikat kursus memiliki 2 halaman (Halaman 1 Muka + Halaman 2 Lampiran JP).
+     */
+    public function hasJpAttachment(): bool
+    {
+        return $this->requiresTteCooldown();
+    }
+
+    /**
+     * Memeriksa apakah sertifikat harus menyertakan Logo KPK.
+     * Hanya bernilai true untuk kursus KPK;
+     * Untuk kursus Komunitas Perbendaharaan & BLUD UMUM bernilai false (tanpa logo KPK).
+     */
+    public function shouldShowKpkLogo(): bool
+    {
+        return $this->isKpkCourse();
     }
 
     public function perancang()

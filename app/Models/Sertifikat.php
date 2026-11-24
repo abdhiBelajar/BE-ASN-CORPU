@@ -45,18 +45,18 @@ class Sertifikat extends Model
             return true;
         }
 
-        // 2. Evaluasi kursus KPK vs Non-KPK
+        // 2. Evaluasi kursus TTE Cooldown vs Non-TTE
         $pembelajaran = $pembelajaran ?: $this->pendaftaran?->pembelajaran;
         if (!$pembelajaran && $this->pendaftaran?->pembelajaran_id) {
-            $pembelajaran = Pembelajaran::find($this->pendaftaran->pembelajaran_id);
+            $pembelajaran = Pembelajaran::with('komunitas')->find($this->pendaftaran->pembelajaran_id);
         }
-        $isKpk = $pembelajaran ? $pembelajaran->isKpkCourse() : false;
+        $requiresTte = $pembelajaran ? $pembelajaran->requiresTteCooldown() : false;
 
-        if (!$isKpk) {
+        if (!$requiresTte) {
             return true;
         }
 
-        // 3. Khusus KPK: verifikasi batas waktu cooldown 3 hari
+        // 3. Khusus TTE: verifikasi batas waktu cooldown 3 hari
         if ($this->tersedia_untuk_peserta_pada && now()->greaterThanOrEqualTo($this->tersedia_untuk_peserta_pada)) {
             return true;
         }

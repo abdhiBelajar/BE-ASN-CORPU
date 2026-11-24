@@ -291,6 +291,7 @@ class KomunitasController extends Controller
             'nip_admin' => 'nullable|string|max:20',
             'jumlah_anggota' => 'nullable|integer|min:0',
             'status' => 'nullable|in:menunggu_persetujuan,aktif,nonaktif,ditolak',
+            'memerlukan_tte' => 'nullable|boolean',
             'thumbnail' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
         ], [
             'thumbnail.max' => 'Ukuran thumbnail tidak boleh lebih dari 2MB.',
@@ -318,6 +319,7 @@ class KomunitasController extends Controller
             'rumpun_jabatan' => $rumpunJabatan,
             'thumbnail' => $thumbnailPath,
             'dibuat_oleh_pengguna_id' => $request->user()->pengguna_id,
+            'memerlukan_tte' => $request->boolean('memerlukan_tte', false),
             'status' => $request->input('status', 'aktif')
         ]);
 
@@ -358,6 +360,7 @@ class KomunitasController extends Controller
             'nip_admin' => 'nullable|string|max:20',
             'jumlah_anggota' => 'nullable|integer|min:0',
             'status' => 'nullable|in:menunggu_persetujuan,aktif,nonaktif,ditolak',
+            'memerlukan_tte' => 'nullable|boolean',
             'thumbnail' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
         ], [
             'thumbnail.max' => 'Ukuran thumbnail tidak boleh lebih dari 2MB.',
@@ -368,6 +371,10 @@ class KomunitasController extends Controller
             'nama_komunitas', 'deskripsi', 'rumpun_jabatan', 'status',
             'nama_ketua', 'nip_ketua', 'nama_admin', 'nip_admin', 'jumlah_anggota'
         ]);
+
+        if ($request->has('memerlukan_tte')) {
+            $data['memerlukan_tte'] = $request->boolean('memerlukan_tte');
+        }
 
         if (isset($data['rumpun_jabatan']) && $data['rumpun_jabatan'] === 'Pelaksana') {
             $data['rumpun_jabatan'] = 'JP';

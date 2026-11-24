@@ -34,6 +34,8 @@ class CertificateService
     protected static ?string $cachedKpkLogo = null;
     protected static ?string $cachedKpkPage1Bg = null;
     protected static ?string $cachedKpkPage2Bg = null;
+    protected static ?string $cachedTtePage1Bg = null;
+    protected static ?string $cachedTtePage2Bg = null;
 
     /**
      * Bersihkan static in-memory cache untuk aset gambar
@@ -45,6 +47,8 @@ class CertificateService
         self::$cachedKpkLogo = null;
         self::$cachedKpkPage1Bg = null;
         self::$cachedKpkPage2Bg = null;
+        self::$cachedTtePage1Bg = null;
+        self::$cachedTtePage2Bg = null;
     }
 
     /**
@@ -245,6 +249,52 @@ class CertificateService
     }
 
     /**
+     * Ambil background sertifikat halaman 1 untuk kursus TTE Non-KPK (Perbendaharaan & BLUD UMUM)
+     * Format TTE Resmi BSrE tanpa Logo KPK dalam format base64
+     */
+    public function getTtePage1BgBase64(): string
+    {
+        if (self::$cachedTtePage1Bg !== null) {
+            return self::$cachedTtePage1Bg;
+        }
+
+        $jpgPath = public_path('template_tte_page1.jpg');
+        $pngPath = public_path('template_tte_page1.png');
+        $path = self::ensureOptimizedJpeg($pngPath, $jpgPath, 2100, 1485, 80);
+
+        if (file_exists($path)) {
+            $mime = str_ends_with($path, '.png') ? 'image/png' : 'image/jpeg';
+            self::$cachedTtePage1Bg = "data:{$mime};base64," . base64_encode(file_get_contents($path));
+            return self::$cachedTtePage1Bg;
+        }
+
+        return $this->getKpkPage1BgBase64();
+    }
+
+    /**
+     * Ambil background sertifikat halaman 2 (Lampiran JP) untuk kursus TTE Non-KPK
+     * Format Lampiran JP resmi BSrE tanpa Logo KPK dalam format base64
+     */
+    public function getTtePage2BgBase64(): string
+    {
+        if (self::$cachedTtePage2Bg !== null) {
+            return self::$cachedTtePage2Bg;
+        }
+
+        $jpgPath = public_path('template_tte_page2.jpg');
+        $pngPath = public_path('template_tte_page2.png');
+        $path = self::ensureOptimizedJpeg($pngPath, $jpgPath, 2100, 1485, 80);
+
+        if (file_exists($path)) {
+            $mime = str_ends_with($path, '.png') ? 'image/png' : 'image/jpeg';
+            self::$cachedTtePage2Bg = "data:{$mime};base64," . base64_encode(file_get_contents($path));
+            return self::$cachedTtePage2Bg;
+        }
+
+        return $this->getKpkPage2BgBase64();
+    }
+
+    /**
      * Ambil background sertifikat beresolusi tinggi dalam format base64
      */
     public function getBackgroundBase64(): string
@@ -292,15 +342,16 @@ class CertificateService
 
     /**
      * Menentukan nama berkas sertifikat yang diunduh.
-     * Khusus untuk kategori kursus KPK, berkas dinamai dengan NIP peserta: {NIP}.pdf (atau {NIP}_sign.pdf).
+     * Khusus untuk kategori kursus ber-TTE (KPK, Perbendaharaan & BLUD UMUM),
+     * berkas dinamai dengan NIP peserta: {NIP}.pdf (atau {NIP}_sign.pdf).
      * Untuk kursus reguler, nama berkas menggunakan: Sertifikat_{Nama_Peserta}.pdf.
      */
     public function getCertificateFilename(Sertifikat $sertifikat, bool $useSignedSuffix = false): string
     {
         $pembelajaran = $sertifikat->pendaftaran?->pembelajaran;
-        $isKpk = $pembelajaran ? $pembelajaran->isKpkCourse() : false;
+        $requiresTte = $pembelajaran ? $pembelajaran->requiresTteCooldown() : false;
 
-        if ($isKpk) {
+        if ($requiresTte) {
             $nip = trim((string)($sertifikat->nip_snapshot ?: ($sertifikat->pendaftaran?->pengguna?->nip ?? '')));
             $digitsOnly = preg_replace('/[^0-9]/', '', $nip);
             $cleanNip = strlen($digitsOnly) >= 8 ? $digitsOnly : preg_replace('/[^0-9A-Za-z_-]/', '', $nip);
@@ -321,7 +372,8 @@ class CertificateService
 
     /**
      * Render DomPDF instance untuk sertifikat
-     * - Khusus Kursus KPK: Menggunakan template 2 halaman (Halaman 1: Muka Sertifikat, Halaman 2: Tabel Lampiran JP)
+     * - Khusus Kursus ber-TTE (KPK, Komunitas Perbendaharaan & BLUD UMUM):
+     *   Menggunakan template 2 halaman (Halaman 1: Muka Sertifikat Ber-TTE BSrE, Halaman 2: Tabel Lampiran JP)
      * - Kursus Reguler: Menggunakan template 1 halaman standar
      */
     public function renderPdf(Sertifikat $sertifikat)
@@ -338,8 +390,9 @@ class CertificateService
         $pengguna = $sertifikat->pendaftaran ? $sertifikat->pendaftaran->pengguna : null;
         $jpDet = $pembelajaran && $pembelajaran->pembelajaranJp ? $pembelajaran->pembelajaranJp->first() : null;
 
-        // Cek apakah kursus ini milik KPK di Komunitas UMUM
+        // Cek tipe kursus
         $isKpk = $pembelajaran ? $pembelajaran->isKpkCourse() : false;
+        $has2Pages = $pembelajaran ? $pembelajaran->hasJpAttachment() : false;
 
         // Pastikan verification_code ada
         if (empty($sertifikat->verification_code)) {
@@ -353,8 +406,8 @@ class CertificateService
 
         $tglTerbit = Carbon::parse($sertifikat->tanggal_terbit)->locale('id');
 
-        // ================= TEMPLATE KHUSUS KURSUS KPK (2 HALAMAN) =================
-        if ($isKpk) {
+        // ================= TEMPLATE BER-TTE DENGAN LAMPIRAN JP (2 HALAMAN) =================
+        if ($has2Pages) {
             if ($pembelajaran) {
                 $moduls = $pembelajaran->relationLoaded('moduls')
                     ? $pembelajaran->moduls->sortBy([
@@ -384,8 +437,7 @@ class CertificateService
                 $totalJpModul += $jp;
                 $jpFormatted = ((int)$jp == $jp) ? (int)$jp : number_format($jp, 1, ',', '');
 
-                // 2. Format judul materi: hilangkan penomoran modul, menghasilkan format "Modul {Nama Modul}"
-                // Contoh: "Modul 5: Tangan yang Menolak" -> "Modul Tangan yang Menolak"
+                // 2. Format judul materi: hilangkan penomoran modul jika ada
                 $cleanJudul = self::formatJudulModulKpk($modul->judul_modul);
 
                 $modulList[] = [
@@ -408,16 +460,22 @@ class CertificateService
             $totalJpFormatted = ((int)$totalJpFinal == $totalJpFinal) ? (int)$totalJpFinal : number_format($totalJpFinal, 1, ',', '');
             $totalJpString = $totalJpFinal > 0 ? "{$totalJpFormatted} JP" : '-';
 
+            // Background Halaman 1 & 2: Jika kursus KPK gunakan template dengan logo KPK,
+            // Jika kursus Perbendaharaan / BLUD UMUM gunakan template TTE resmi TANPA logo KPK.
+            $page1Bg = $isKpk ? $this->getKpkPage1BgBase64() : $this->getTtePage1BgBase64();
+            $page2Bg = $isKpk ? $this->getKpkPage2BgBase64() : $this->getTtePage2BgBase64();
+
             $data = [
-                'page1Bg' => $this->getKpkPage1BgBase64(),
-                'page2Bg' => $this->getKpkPage2BgBase64(),
+                'isKpk' => $isKpk,
+                'page1Bg' => $page1Bg,
+                'page2Bg' => $page2Bg,
                 'qrCode' => $this->getQrCodeDataUri($sertifikat->verification_code),
                 'verificationCode' => $sertifikat->verification_code,
                 'nomorSertifikat' => $sertifikat->nomor_sertifikat,
                 'namaPeserta' => $sertifikat->nama_lengkap_snapshot ?: ($pengguna->nama_lengkap ?? 'Peserta'),
                 'nip' => $sertifikat->nip_snapshot ?: ($pengguna->nip ?? '-'),
                 'unitKerja' => $sertifikat->unit_kerja_snapshot ?: ($pengguna->unit_kerja ?? 'Pemerintah Kabupaten Buleleng'),
-                'judulPembelajaran' => $pembelajaran ? $pembelajaran->judul_pembelajaran : 'Pelatihan Anti Korupsi',
+                'judulPembelajaran' => $pembelajaran ? $pembelajaran->judul_pembelajaran : ($isKpk ? 'Pelatihan Anti Korupsi' : 'Pelatihan BKPSDM'),
                 'durasiJp' => $durasiJpFormatted,
                 'tanggalTerbit' => $tglTerbit->translatedFormat('l, d F Y'),
                 'modulList' => $modulList,
@@ -426,7 +484,7 @@ class CertificateService
 
             return Pdf::loadView('pdf.sertifikat_kpk', $data)
                 ->setPaper('a4', 'landscape')
-                ->setOption([
+                ->setOptions([
                     'isRemoteEnabled' => true,
                     'isHtml5ParserEnabled' => true,
                     'dpi' => 150,
@@ -459,7 +517,7 @@ class CertificateService
 
         return Pdf::loadView('pdf.sertifikat', $data)
             ->setPaper('a4', 'landscape')
-            ->setOption([
+            ->setOptions([
                 'isRemoteEnabled' => true,
                 'isHtml5ParserEnabled' => true,
                 'dpi' => 150,

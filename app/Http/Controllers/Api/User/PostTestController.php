@@ -299,8 +299,8 @@ class PostTestController extends Controller
                 $pembelajaran = $postTest->pembelajaran;
                 $jpDet = $pembelajaran ? $pembelajaran->pembelajaranJp->first() : null;
                 $jplVal = $jpDet && $jpDet->jp_final ? (float)$jpDet->jp_final : 0;
-                $isKpk = $pembelajaran ? $pembelajaran->isKpkCourse() : false;
-                $tersediaPada = $isKpk ? now()->addDays(3) : now();
+                $requiresTte = $pembelajaran ? $pembelajaran->requiresTteCooldown() : false;
+                $tersediaPada = $requiresTte ? now()->addDays(3) : now();
 
                 $certService = app(\App\Services\CertificateService::class);
                 $sertifikatModel = Sertifikat::where('pendaftaran_id', $lockedPendaftaran->pendaftaran_id)->first();
@@ -431,8 +431,10 @@ class PostTestController extends Controller
                     'nip' => $user->nip,
                     'jpl' => $jpl,
                     'is_kpk' => $cooldownInfo['is_kpk'],
-                    'status_tte' => $cooldownInfo['is_kpk'] ? ($sertifikatModel->status_tte ?? ($cooldownInfo['status_tte'] ?? null)) : null,
-                    'is_signed' => $cooldownInfo['is_kpk'] && ($sertifikatModel?->status_tte === Sertifikat::STATUS_SIGNED || ($cooldownInfo['is_signed'] ?? false)),
+                    'is_tte' => $cooldownInfo['is_tte'] ?? false,
+                    'is_perbendaharaan_blud' => $cooldownInfo['is_perbendaharaan_blud'] ?? false,
+                    'status_tte' => ($cooldownInfo['is_tte'] ?? false) ? ($sertifikatModel->status_tte ?? ($cooldownInfo['status_tte'] ?? null)) : null,
+                    'is_signed' => ($cooldownInfo['is_tte'] ?? false) && ($sertifikatModel?->status_tte === Sertifikat::STATUS_SIGNED || ($cooldownInfo['is_signed'] ?? false)),
                     'is_accessible' => $sertifikatModel ? $sertifikatModel->isAccessibleByParticipant() : !($cooldownInfo['cooldown'] ?? false),
                     'cooldown' => $cooldownInfo['cooldown'],
                     'selesai_pada' => $cooldownInfo['selesai_pada'],

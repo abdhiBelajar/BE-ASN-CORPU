@@ -160,6 +160,8 @@ class CertificateVerificationController extends Controller
                 'durasi_jp' => $durasiJpFormatted,
                 'kategori' => $pembelajaran ? ($pembelajaran->kategoriKursus ? $pembelajaran->kategoriKursus->nama_kategori : $pembelajaran->kategori) : '-',
                 'is_kpk' => $isKpk,
+                'is_tte' => $pembelajaran ? $pembelajaran->requiresTteCooldown() : false,
+                'is_perbendaharaan_blud' => $pembelajaran ? $pembelajaran->isPerbendaharaanOrBludUmumCourse() : false,
                 'tanggal_terbit' => $tglTerbit->translatedFormat('d F Y'),
                 'pejabat_nama' => 'I MADE DWI ADNYANA, S.STP., M.A.P',
                 'pejabat_nip' => '197612281996011001',

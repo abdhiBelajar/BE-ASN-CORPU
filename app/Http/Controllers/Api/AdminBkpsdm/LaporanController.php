@@ -83,6 +83,8 @@ class LaporanController extends Controller
                 'progres' => (float) ($p->persentase_progres ?? 0),
                 'status_pendaftaran' => $p->status_pendaftaran,
                 'is_kpk' => (bool) ($p->pembelajaran ? $p->pembelajaran->isKpkCourse() : false),
+                'is_tte' => (bool) ($p->pembelajaran ? $p->pembelajaran->requiresTteCooldown() : false),
+                'is_perbendaharaan_blud' => (bool) ($p->pembelajaran ? $p->pembelajaran->isPerbendaharaanOrBludUmumCourse() : false),
                 'tanggal_daftar' => $p->terdaftar_pada,
                 'tanggal_selesai' => $p->diselesaikan_pada,
                 'has_sertifikat' => !is_null($p->sertifikat),
@@ -445,13 +447,19 @@ class LaporanController extends Controller
     }
 
     /**
-     * Mendapatkan daftar kursus yang masuk dalam kategori KPK beserta statistik peserta lulus
+     * Mendapatkan daftar kursus yang masuk dalam kategori ber-TTE (KPK, Perbendaharaan & BLUD UMUM) beserta statistik peserta lulus
      */
-    public function listKpkCourses()
+    public function listKpkCourses(Request $request)
     {
-        $courses = \App\Models\Pembelajaran::with(['kategoriKursus', 'komunitas'])
+        $coursesQuery = \App\Models\Pembelajaran::with(['kategoriKursus', 'komunitas']);
+
+        if ($request->filled('komunitas_id') && $request->komunitas_id !== 'all') {
+            $coursesQuery->where('komunitas_id', $request->komunitas_id);
+        }
+
+        $courses = $coursesQuery
             ->get()
-            ->filter(fn($c) => $c->isKpkCourse())
+            ->filter(fn($c) => $c->requiresTteCooldown())
             ->values()
             ->map(function ($c) {
                 $baseGraduatedQuery = \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $c->pembelajaran_id)
@@ -472,11 +480,19 @@ class LaporanController extends Controller
 
                 $totalPendingTte = max(0, $totalLulus - $totalSignedTte);
 
+                $isKpk = (bool) $c->isKpkCourse();
+                $isPerbBlud = (bool) $c->isPerbendaharaanOrBludUmumCourse();
+
                 return [
                     'pembelajaran_id' => $c->pembelajaran_id,
+                    'komunitas_id' => $c->komunitas_id,
                     'judul_pembelajaran' => $c->judul_pembelajaran,
                     'nama_komunitas' => $c->komunitas?->nama_komunitas ?? '-',
                     'kategori' => $c->kategori,
+                    'is_kpk' => $isKpk,
+                    'is_tte' => true,
+                    'is_perbendaharaan_blud' => $isPerbBlud,
+                    'tte_type' => $isKpk ? 'kpk' : ($isPerbBlud ? 'perbendaharaan_blud' : 'other_tte'),
                     'total_lulus' => $totalLulus,
                     'total_sertifikat' => $totalSertifikat,
                     'total_signed_tte' => $totalSignedTte,
@@ -485,13 +501,13 @@ class LaporanController extends Controller
             });
 
         return response()->json([
-            'message' => 'Daftar kursus kategori KPK berhasil diambil',
+            'message' => 'Daftar kursus kategori ber-TTE (KPK, Perbendaharaan, BLUD) berhasil diambil',
             'data' => $courses
         ]);
     }
 
     /**
-     * Bulk export sertifikat peserta kursus KPK ke dalam arsip ZIP
+     * Bulk export sertifikat peserta kursus ber-TTE (KPK, Perbendaharaan, BLUD) ke dalam arsip ZIP
      * di mana setiap berkas PDF di dalam ZIP dinamai dengan NIP peserta: {NIP}.pdf (atau {NIP}_sign.pdf).
      * Menerapkan Rule Anti-Repetisi: Default hanya mengekspor sertifikat yang belum ber-TTE resmi (status_tte != signed).
      */
@@ -501,6 +517,7 @@ class LaporanController extends Controller
         @ini_set('memory_limit', '512M');
 
         $pembelajaranId = $request->input('pembelajaran_id');
+        $komunitasId = $request->input('komunitas_id');
         $useSignedSuffix = $request->boolean('signed')
             || in_array($request->input('format'), ['sign', 'nip_sign', 'signed', 'nip_signed'], true);
         $scope = $request->input('scope', 'pending_tte'); // 'pending_tte' (hanya belum TTE) atau 'all' (semua peserta lulus)
@@ -516,6 +533,12 @@ class LaporanController extends Controller
 
         if ($pembelajaranId && $pembelajaranId !== 'all') {
             $query->where('pembelajaran_id', $pembelajaranId);
+        }
+
+        if ($komunitasId && $komunitasId !== 'all') {
+            $query->whereHas('pembelajaran', function ($q) use ($komunitasId) {
+                $q->where('komunitas_id', $komunitasId);
+            });
         }
 
         // Rule Anti-Repetisi: kecualikan peserta yang sudah memiliki sertifikat ber-TTE resmi (termasuk status_tte NULL)
@@ -540,7 +563,7 @@ class LaporanController extends Controller
             ->orderBy('pendaftaran_id', 'asc')
             ->get()
             ->filter(function ($p) {
-                return $p->pembelajaran && $p->pembelajaran->isKpkCourse();
+                return $p->pembelajaran && $p->pembelajaran->requiresTteCooldown();
             })
             ->values();
 
@@ -548,8 +571,8 @@ class LaporanController extends Controller
 
         if ($totalRecords === 0) {
             $message = $scope !== 'all'
-                ? 'Seluruh sertifikat peserta pada kursus KPK yang dipilih telah memiliki tanda tangan elektronik (TTE) resmi B-Sign. Tidak ada berkas baru yang perlu diekspor untuk pengajuan TTE.'
-                : 'Tidak ditemukan peserta lulus dengan sertifikat pada kursus KPK yang dipilih.';
+                ? 'Seluruh sertifikat peserta pada kursus ber-TTE yang dipilih telah memiliki tanda tangan elektronik (TTE) resmi B-Sign. Tidak ada berkas baru yang perlu diekspor untuk pengajuan TTE.'
+                : 'Tidak ditemukan peserta lulus dengan sertifikat pada kursus ber-TTE yang dipilih.';
 
             return response()->json([
                 'message' => $message,
@@ -572,12 +595,38 @@ class LaporanController extends Controller
         }
 
         $certService = app(\App\Services\CertificateService::class);
-        $courseSlug = $pembelajaranId && $pembelajaranId !== 'all' ? 'Kursus_' . $pembelajaranId : 'Semua_Kursus';
+        $courseSlug = $pembelajaranId && $pembelajaranId !== 'all' 
+            ? 'Kursus_' . $pembelajaranId 
+            : ($komunitasId && $komunitasId !== 'all' ? 'Komunitas_' . $komunitasId : 'Semua_Kursus');
+
+        // Tentukan prefix nama ZIP berdasarkan tipe kursus/komunitas target
+        $typePrefix = 'Sertifikat_TTE_';
+        if ($pembelajaranId && $pembelajaranId !== 'all') {
+            $targetCourse = \App\Models\Pembelajaran::with('komunitas')->find($pembelajaranId);
+            if ($targetCourse) {
+                if ($targetCourse->isKpkCourse()) {
+                    $typePrefix = 'Sertifikat_KPK_';
+                } elseif (str_contains(strtoupper($targetCourse->komunitas?->nama_komunitas ?? ''), 'PERBENDAHARAAN')) {
+                    $typePrefix = 'Sertifikat_Perbendaharaan_';
+                } elseif (str_contains(strtoupper($targetCourse->komunitas?->nama_komunitas ?? ''), 'BLUD') || str_contains(strtoupper($targetCourse->komunitas?->nama_komunitas ?? ''), 'BADAN LAYANAN UMUM DAERAH')) {
+                    $typePrefix = 'Sertifikat_BLUD_';
+                }
+            }
+        } elseif ($komunitasId && $komunitasId !== 'all') {
+            $targetKom = \App\Models\Komunitas::find($komunitasId);
+            if ($targetKom) {
+                if (str_contains(strtoupper($targetKom->nama_komunitas), 'PERBENDAHARAAN')) {
+                    $typePrefix = 'Sertifikat_Perbendaharaan_';
+                } elseif (str_contains(strtoupper($targetKom->nama_komunitas), 'BLUD') || str_contains(strtoupper($targetKom->nama_komunitas), 'BADAN LAYANAN UMUM DAERAH')) {
+                    $typePrefix = 'Sertifikat_BLUD_';
+                }
+            }
+        }
         
         if ($isAll || $totalBatches <= 1) {
-            $zipFileName = 'Sertifikat_KPK_' . $courseSlug . '_' . date('Ymd_His') . '.zip';
+            $zipFileName = $typePrefix . $courseSlug . '_' . date('Ymd_His') . '.zip';
         } else {
-            $zipFileName = 'Sertifikat_KPK_' . $courseSlug . '_Batch_' . $batchNumber . '_dari_' . $totalBatches . '_' . date('Ymd_His') . '.zip';
+            $zipFileName = $typePrefix . $courseSlug . '_Batch_' . $batchNumber . '_dari_' . $totalBatches . '_' . date('Ymd_His') . '.zip';
         }
         $zipPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . $zipFileName;
 
@@ -756,20 +805,23 @@ class LaporanController extends Controller
     }
 
     /**
-     * Mendapatkan daftar kursus untuk seleksi target impor sertifikat TTE (Khusus Pelatihan KPK)
+     * Mendapatkan daftar kursus untuk seleksi target impor sertifikat TTE (Pelatihan KPK, Perbendaharaan & BLUD UMUM)
      */
     public function listCoursesForImport()
     {
         $courses = \App\Models\Pembelajaran::with(['kategoriKursus', 'komunitas'])
             ->get()
-            ->filter(fn($c) => $c->isKpkCourse())
+            ->filter(fn($c) => $c->requiresTteCooldown())
             ->values()
             ->map(function ($c) {
                 return [
                     'pembelajaran_id' => $c->pembelajaran_id,
                     'judul_pembelajaran' => $c->judul_pembelajaran,
                     'nama_komunitas' => $c->komunitas?->nama_komunitas ?? '-',
-                    'is_kpk' => true,
+                    'is_kpk' => (bool) $c->isKpkCourse(),
+                    'is_tte' => true,
+                    'is_perbendaharaan_blud' => (bool) $c->isPerbendaharaanOrBludUmumCourse(),
+                    'tte_type' => $c->isKpkCourse() ? 'kpk' : 'perbendaharaan_blud',
                     'total_lulus' => \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $c->pembelajaran_id)
                         ->whereIn('status_pendaftaran', ['lulus', 'selesai'])
                         ->count(),

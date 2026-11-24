@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <title>Sertifikat Pelatihan KPK - {{ $nomorSertifikat }}</title>
+    <title>Sertifikat Pelatihan - {{ $nomorSertifikat }}</title>
     <style>
         @page {
             size: 297mm 210mm landscape;

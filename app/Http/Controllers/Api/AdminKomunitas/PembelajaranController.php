@@ -79,6 +79,7 @@ class PembelajaranController extends Controller
             'capaian_pembelajaran' => 'required|string',
             'nama_narasumber' => 'nullable|string|max:100',
             'nilai_kelulusan' => 'required|numeric|min:0|max:100',
+            'memerlukan_tte' => 'nullable|boolean',
             'butuh_persetujuan' => 'nullable|boolean',
             'wajib_kode_akses' => 'nullable|boolean',
             'kode_akses' => 'nullable|string|max:50',
@@ -122,6 +123,16 @@ class PembelajaranController extends Controller
             }
         }
 
+        $memerlukanTte = null;
+        if ($request->has('memerlukan_tte')) {
+            $memerlukanTte = $request->boolean('memerlukan_tte');
+        } else {
+            $parentKomunitas = \App\Models\Komunitas::find($request->komunitas_id);
+            if ($parentKomunitas) {
+                $memerlukanTte = (bool) $parentKomunitas->memerlukan_tte;
+            }
+        }
+
         $pembelajaran = \App\Models\Pembelajaran::create([
             'komunitas_id' => $request->komunitas_id,
             'dirancang_oleh_pengguna_id' => $user->pengguna_id,
@@ -132,6 +143,7 @@ class PembelajaranController extends Controller
             'capaian_pembelajaran' => $request->capaian_pembelajaran,
             'nama_narasumber' => $request->nama_narasumber,
             'nilai_kelulusan' => $request->nilai_kelulusan,
+            'memerlukan_tte' => $memerlukanTte,
             'butuh_persetujuan' => $request->boolean('butuh_persetujuan', false),
             'wajib_kode_akses' => $request->boolean('wajib_kode_akses', false) && filled($request->kode_akses),
             'kode_akses' => $request->filled('kode_akses') ? trim($request->kode_akses) : null,
@@ -196,6 +208,7 @@ class PembelajaranController extends Controller
             'capaian_pembelajaran' => 'sometimes|string',
             'nama_narasumber' => 'nullable|string|max:100',
             'nilai_kelulusan' => 'sometimes|numeric|min:0|max:100',
+            'memerlukan_tte' => 'nullable|boolean',
             'butuh_persetujuan' => 'nullable|boolean',
             'wajib_kode_akses' => 'nullable|boolean',
             'kode_akses' => 'nullable|string|max:50',
@@ -213,6 +226,10 @@ class PembelajaranController extends Controller
             'judul_pembelajaran', 'deskripsi', 'kategori_id', 'kategori', 'capaian_pembelajaran',
             'nama_narasumber', 'nilai_kelulusan', 'ringkasan_materi', 'tanggal_mulai', 'tanggal_selesai'
         ]);
+
+        if ($request->has('memerlukan_tte')) {
+            $updateData['memerlukan_tte'] = $request->boolean('memerlukan_tte');
+        }
 
         if ($request->has('butuh_persetujuan')) {
             $updateData['butuh_persetujuan'] = $request->boolean('butuh_persetujuan');

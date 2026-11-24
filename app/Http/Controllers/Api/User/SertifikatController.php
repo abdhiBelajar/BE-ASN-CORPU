@@ -19,7 +19,7 @@ class SertifikatController extends Controller
             $q->where('pengguna_id', $user->pengguna_id);
         })
         ->with(['pendaftaran.pembelajaran' => function($q) {
-            $q->with(['pembelajaranJp', 'moduls', 'kategoriKursus']);
+            $q->with(['pembelajaranJp', 'moduls', 'kategoriKursus', 'komunitas']);
         }])
         ->orderBy('tanggal_terbit', 'desc')
         ->get()
@@ -45,8 +45,10 @@ class SertifikatController extends Controller
                 'image' => $thumb,
                 'thumbnail_url' => $thumb,
                 'is_kpk' => $cooldownInfo['is_kpk'],
-                'status_tte' => $cooldownInfo['is_kpk'] ? $s->status_tte : null,
-                'is_signed' => $cooldownInfo['is_kpk'] && $s->status_tte === Sertifikat::STATUS_SIGNED,
+                'is_tte' => $cooldownInfo['is_tte'] ?? false,
+                'is_perbendaharaan_blud' => $cooldownInfo['is_perbendaharaan_blud'] ?? false,
+                'status_tte' => ($cooldownInfo['is_tte'] ?? false) ? $s->status_tte : null,
+                'is_signed' => ($cooldownInfo['is_tte'] ?? false) && $s->status_tte === Sertifikat::STATUS_SIGNED,
                 'is_accessible' => $isAccessible,
                 'cooldown' => !$isAccessible && $cooldownInfo['cooldown'],
                 'selesai_pada' => $cooldownInfo['selesai_pada'],
@@ -111,19 +113,23 @@ class SertifikatController extends Controller
 
         // Gatekeeper Cooldown & Akses Peserta (TTE B-Sign)
         if (!$sertifikat->isAccessibleByParticipant()) {
-            $cooldownInfo = \App\Services\KpkCertificateCooldown::evaluate($sertifikat->pendaftaran?->pembelajaran, $sertifikat->pendaftaran, $sertifikat);
+            $pemb = $sertifikat->pendaftaran?->pembelajaran;
+            $cooldownInfo = \App\Services\KpkCertificateCooldown::evaluate($pemb, $sertifikat->pendaftaran, $sertifikat);
             $tersediaStr = $cooldownInfo['tersedia_pada_formatted'] ?? ($sertifikat->tersedia_untuk_peserta_pada ? Carbon::parse($sertifikat->tersedia_untuk_peserta_pada)->translatedFormat('d F Y, H:i') : 'segera');
+            $msg = $cooldownInfo['message'] ?? "Sertifikat untuk kursus ini saat ini sedang dalam proses penandatanganan elektronik (TTE B-Sign BSrE). Sertifikat dijadwalkan dapat diunduh pada {$tersediaStr} WITA.";
             return response()->json([
-                'error' => 'kpk_cooldown',
+                'error' => 'tte_cooldown',
                 'cooldown' => true,
-                'is_kpk' => true,
+                'is_kpk' => $cooldownInfo['is_kpk'],
+                'is_tte' => $cooldownInfo['is_tte'] ?? false,
+                'is_perbendaharaan_blud' => $cooldownInfo['is_perbendaharaan_blud'] ?? false,
                 'status_tte' => $sertifikat->status_tte,
                 'selesai_pada' => $cooldownInfo['selesai_pada'],
                 'tersedia_pada' => $cooldownInfo['tersedia_pada'],
                 'tersedia_pada_formatted' => $tersediaStr,
                 'sisa_jam' => $cooldownInfo['sisa_jam'],
                 'sisa_detik' => $cooldownInfo['sisa_detik'],
-                'message' => "Sertifikat untuk kursus ini saat ini sedang dalam proses penandatanganan elektronik (TTE B-Sign BSrE). Sertifikat dijadwalkan dapat diunduh pada {$tersediaStr} WITA.",
+                'message' => $msg,
             ], 403);
         }
 
@@ -134,7 +140,7 @@ class SertifikatController extends Controller
     {
         $user = $request->user();
 
-        $pendaftaran = \App\Models\PendaftaranPembelajaran::with(['pembelajaran.kategoriKursus'])
+        $pendaftaran = \App\Models\PendaftaranPembelajaran::with(['pembelajaran.kategoriKursus', 'pembelajaran.komunitas'])
             ->where('pengguna_id', $user->pengguna_id)
             ->where('pembelajaran_id', $pembelajaranId)
             ->where('status_pendaftaran', 'lulus')
@@ -154,19 +160,19 @@ class SertifikatController extends Controller
         // Cari atau buat sertifikat milik user untuk pembelajaran ini
         $sertifikat = Sertifikat::where('pendaftaran_id', $pendaftaran->pendaftaran_id)
             ->with(['pendaftaran.pembelajaran' => function($q) {
-                $q->with('pembelajaranJp');
+                $q->with(['pembelajaranJp', 'komunitas']);
             }])
             ->first();
 
         if (!$sertifikat) {
             $certService = app(\App\Services\CertificateService::class);
             $pembelajaran = $pendaftaran->pembelajaran;
-            $isKpk = $pembelajaran?->isKpkCourse();
+            $requiresTte = $pembelajaran ? $pembelajaran->requiresTteCooldown() : false;
             $jpDet = $pembelajaran?->pembelajaranJp ? $pembelajaran->pembelajaranJp->first() : null;
             $jplVal = $jpDet && $jpDet->jp_final ? (float)$jpDet->jp_final : 0;
 
             // Gunakan transaksi database untuk mencegah race condition jika user klik ganda
-            $sertifikat = DB::transaction(function() use ($pendaftaran, $certService, $user, $jplVal, $isKpk) {
+            $sertifikat = DB::transaction(function() use ($pendaftaran, $certService, $user, $jplVal, $requiresTte) {
                 $existing = Sertifikat::where('pendaftaran_id', $pendaftaran->pendaftaran_id)->lockForUpdate()->first();
                 if ($existing) {
                     return $existing;
@@ -185,7 +191,7 @@ class SertifikatController extends Controller
                     'jp_snapshot' => $jplVal,
                     'tanggal_terbit' => now(),
                     'status_tte' => Sertifikat::STATUS_DRAFT_READY,
-                    'tersedia_untuk_peserta_pada' => $isKpk ? now()->addDays(3) : now(),
+                    'tersedia_untuk_peserta_pada' => $requiresTte ? now()->addDays(3) : now(),
                     'tautan_berkas' => '-'
                 ]);
             });
@@ -195,17 +201,20 @@ class SertifikatController extends Controller
         if (!$sertifikat->isAccessibleByParticipant()) {
             $cooldownInfo = \App\Services\KpkCertificateCooldown::evaluate($pendaftaran->pembelajaran, $pendaftaran, $sertifikat);
             $tersediaStr = $cooldownInfo['tersedia_pada_formatted'] ?? ($sertifikat->tersedia_untuk_peserta_pada ? Carbon::parse($sertifikat->tersedia_untuk_peserta_pada)->translatedFormat('d F Y, H:i') : 'segera');
+            $msg = $cooldownInfo['message'] ?? "Sertifikat untuk kursus ini saat ini sedang dalam proses penandatanganan elektronik (TTE B-Sign BSrE). Sertifikat dijadwalkan dapat diunduh pada {$tersediaStr} WITA.";
             return response()->json([
-                'error' => 'kpk_cooldown',
+                'error' => 'tte_cooldown',
                 'cooldown' => true,
-                'is_kpk' => true,
+                'is_kpk' => $cooldownInfo['is_kpk'],
+                'is_tte' => $cooldownInfo['is_tte'] ?? false,
+                'is_perbendaharaan_blud' => $cooldownInfo['is_perbendaharaan_blud'] ?? false,
                 'status_tte' => $sertifikat->status_tte,
                 'selesai_pada' => $cooldownInfo['selesai_pada'],
                 'tersedia_pada' => $cooldownInfo['tersedia_pada'],
                 'tersedia_pada_formatted' => $tersediaStr,
                 'sisa_jam' => $cooldownInfo['sisa_jam'],
                 'sisa_detik' => $cooldownInfo['sisa_detik'],
-                'message' => "Sertifikat untuk kursus ini saat ini sedang dalam proses penandatanganan elektronik (TTE B-Sign BSrE). Sertifikat dijadwalkan dapat diunduh pada {$tersediaStr} WITA.",
+                'message' => $msg,
             ], 403);
         }
 

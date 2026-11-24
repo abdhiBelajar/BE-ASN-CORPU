@@ -12,15 +12,20 @@ class KpkCertificateCooldown
     public const COOLDOWN_DAYS = 3;
 
     /**
-     * Mengevaluasi status masa tunggu (cooldown) 3 hari untuk sertifikat kursus KPK.
+     * Mengevaluasi status masa tunggu (cooldown) 3 hari untuk sertifikat kursus KPK
+     * serta kursus di Komunitas Perbendaharaan dan BLUD (Rumpun UMUM).
      */
     public static function evaluate(?Pembelajaran $pembelajaran, ?PendaftaranPembelajaran $pendaftaran, ?Sertifikat $sertifikat = null): array
     {
         $isKpk = $pembelajaran ? $pembelajaran->isKpkCourse() : false;
+        $isUmumTte = $pembelajaran ? $pembelajaran->isPerbendaharaanOrBludUmumCourse() : false;
+        $requiresTte = $isKpk || $isUmumTte;
 
-        if (!$isKpk) {
+        if (!$requiresTte) {
             return [
                 'is_kpk' => false,
+                'is_tte' => false,
+                'is_perbendaharaan_blud' => false,
                 'cooldown' => false,
                 'status_tte' => null,
                 'is_signed' => false,
@@ -35,7 +40,7 @@ class KpkCertificateCooldown
             ];
         }
 
-        // Jika kursus KPK tetapi sertifikat telah berhasil ber-TTE resmi dari B-Sign (Early Release / Bypass Cooldown)
+        // Jika kursus ber-TTE tetapi sertifikat telah berhasil ber-TTE resmi dari B-Sign (Early Release / Bypass Cooldown)
         $isSigned = $sertifikat && $sertifikat->status_tte === Sertifikat::STATUS_SIGNED && !empty($sertifikat->signed_file_path);
 
         $completedAt = null;
@@ -64,8 +69,19 @@ class KpkCertificateCooldown
 
         $isAccessible = !$isOnCooldown;
 
+        $message = null;
+        if ($isOnCooldown) {
+            if ($isKpk) {
+                $message = 'Sertifikat untuk Kursus Pendidikan Antikorupsi (KPK) sedang dalam proses penandatanganan elektronik (TTE B-Sign BSrE) dan dijadwalkan dapat diunduh pada ' . $availableAt->translatedFormat('d F Y, H:i') . ' WITA.';
+            } else {
+                $message = 'Sertifikat untuk kursus ini sedang dalam proses penandatanganan elektronik (TTE B-Sign BSrE) dan dijadwalkan dapat diunduh pada ' . $availableAt->translatedFormat('d F Y, H:i') . ' WITA.';
+            }
+        }
+
         return [
-            'is_kpk' => true,
+            'is_kpk' => $isKpk,
+            'is_tte' => true,
+            'is_perbendaharaan_blud' => $isUmumTte,
             'cooldown' => $isOnCooldown,
             'status_tte' => $sertifikat?->status_tte ?? ($isOnCooldown ? Sertifikat::STATUS_DRAFT_READY : Sertifikat::STATUS_SIGNED),
             'is_signed' => $isSigned,
@@ -76,9 +92,7 @@ class KpkCertificateCooldown
             'tersedia_pada_formatted' => $availableAt->translatedFormat('d F Y, H:i'),
             'sisa_jam' => $diffHours,
             'sisa_detik' => $diffSeconds,
-            'message' => $isOnCooldown
-                ? 'Sertifikat untuk Kursus Pendidikan Antikorupsi (KPK) sedang dalam proses penandatanganan elektronik (TTE B-Sign BSrE) dan dijadwalkan dapat diunduh pada ' . $availableAt->translatedFormat('d F Y, H:i') . ' WITA.'
-                : null,
+            'message' => $message,
         ];
     }
 }
