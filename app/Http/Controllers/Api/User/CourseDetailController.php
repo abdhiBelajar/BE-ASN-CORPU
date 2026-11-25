@@ -522,16 +522,50 @@ class CourseDetailController extends Controller
             return response()->json(['message' => 'Berkas materi belum tersedia.'], 404);
         }
 
+        $disk = null;
         $relativePath = null;
-        if (str_starts_with($tautan, '/storage/')) {
-            $relativePath = ltrim(substr($tautan, strlen('/storage/')), '/');
-        } elseif (str_starts_with($tautan, 'storage/')) {
-            $relativePath = ltrim(substr($tautan, strlen('storage/')), '/');
+
+        if (str_starts_with($tautan, '/api/media/dokumen/')) {
+            $filename = basename($tautan);
+            $candidatePath = 'materi_pdf/' . $filename;
+            if (\Illuminate\Support\Facades\Storage::disk('private')->exists($candidatePath)) {
+                $disk = 'private';
+                $relativePath = $candidatePath;
+            } elseif (\Illuminate\Support\Facades\Storage::disk('public')->exists($candidatePath)) {
+                $disk = 'public';
+                $relativePath = $candidatePath;
+            }
+        } elseif (str_starts_with($tautan, '/api/media/video/')) {
+            $filename = basename($tautan);
+            $candidatePath = 'materi_video/' . $filename;
+            if (\Illuminate\Support\Facades\Storage::disk('private')->exists($candidatePath)) {
+                $disk = 'private';
+                $relativePath = $candidatePath;
+            } elseif (\Illuminate\Support\Facades\Storage::disk('public')->exists($candidatePath)) {
+                $disk = 'public';
+                $relativePath = $candidatePath;
+            }
+        } elseif (str_starts_with($tautan, '/storage/')) {
+            $clean = ltrim(substr($tautan, strlen('/storage/')), '/');
+            if (\Illuminate\Support\Facades\Storage::disk('private')->exists($clean)) {
+                $disk = 'private';
+                $relativePath = $clean;
+            } elseif (\Illuminate\Support\Facades\Storage::disk('public')->exists($clean)) {
+                $disk = 'public';
+                $relativePath = $clean;
+            }
         } elseif (!preg_match('/^https?:\/\//i', $tautan)) {
-            $relativePath = ltrim($tautan, '/');
+            $clean = ltrim($tautan, '/');
+            if (\Illuminate\Support\Facades\Storage::disk('private')->exists($clean)) {
+                $disk = 'private';
+                $relativePath = $clean;
+            } elseif (\Illuminate\Support\Facades\Storage::disk('public')->exists($clean)) {
+                $disk = 'public';
+                $relativePath = $clean;
+            }
         }
 
-        if (!$relativePath || !\Illuminate\Support\Facades\Storage::disk('public')->exists($relativePath)) {
+        if (!$relativePath || !$disk) {
             return response()->json([
                 'message' => 'Berkas tidak disimpan di server lokal.',
                 'external_url' => $tautan
@@ -542,6 +576,6 @@ class CourseDetailController extends Controller
         $safeTitle = \Illuminate\Support\Str::slug($materi->judul_materi ?: 'materi-pembelajaran', '-');
         $downloadFileName = ($safeTitle ?: 'materi-pembelajaran') . '.' . $extension;
 
-        return \Illuminate\Support\Facades\Storage::disk('public')->download($relativePath, $downloadFileName);
+        return \Illuminate\Support\Facades\Storage::disk($disk)->download($relativePath, $downloadFileName);
     }
 }

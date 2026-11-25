@@ -54,6 +54,9 @@ Route::middleware(['auth:sanctum', 'account_active'])->group(function () {
     Route::post('/switch-role', [AuthController::class, 'switchRole']);
     Route::post('/logout', [AuthController::class, 'logout']);
 
+    // Sesi Media Terproteksi
+    Route::post('/courses/{courseId}/materi/{materiId}/session', [\App\Http\Controllers\Api\PrivateMediaStreamController::class, 'initSession']);
+
     // FCM Token Management
     Route::post('/fcm-tokens', [\App\Http\Controllers\Api\FcmTokenController::class, 'store'])->middleware('throttle:30,1');
     Route::delete('/fcm-tokens/current', [\App\Http\Controllers\Api\FcmTokenController::class, 'destroyCurrent']);
@@ -190,6 +193,7 @@ Route::middleware(['auth:sanctum', 'role:peserta'])->prefix('user')->group(funct
     Route::post('/courses/{id}/mark-read', [\App\Http\Controllers\Api\User\CourseDetailController::class, 'markRead']);
     Route::post('/courses/{id}/ulasan', [\App\Http\Controllers\Api\User\CourseDetailController::class, 'submitUlasan']);
     Route::post('/courses/{pembelajaran_id}/materi/{materi_id}/read', [\App\Http\Controllers\Api\User\CourseDetailController::class, 'markMateriAsRead']);
+    Route::post('/courses/{courseId}/materi/{materiId}/session', [\App\Http\Controllers\Api\PrivateMediaStreamController::class, 'initSession']);
     Route::get('/courses/{pembelajaran_id}/materi/{materi_id}/download', [\App\Http\Controllers\Api\User\CourseDetailController::class, 'downloadMateri']);
 
     // Post Test, Kuis, Pre-Test & Sertifikat
@@ -243,4 +247,15 @@ Route::middleware(['auth:sanctum', 'role:root'])->prefix('root')->group(function
     Route::post('/e-file/clean-orphans', [EFileController::class, 'cleanOrphans']);
     Route::delete('/e-file/file', [EFileController::class, 'deleteFile']);
 });
+
+// Private Media Streaming (SCORM, H5P, Video, Dokumen)
+Route::prefix('media')->group(function () {
+    Route::get('/scorm/{folder}/{path?}', [\App\Http\Controllers\Api\PrivateMediaStreamController::class, 'serveScorm'])
+        ->where('path', '.*');
+    Route::get('/h5p/{folder}/{path?}', [\App\Http\Controllers\Api\PrivateMediaStreamController::class, 'serveH5p'])
+        ->where('path', '.*');
+    Route::get('/video/{filename}', [\App\Http\Controllers\Api\PrivateMediaStreamController::class, 'serveVideo']);
+    Route::get('/dokumen/{filename}', [\App\Http\Controllers\Api\PrivateMediaStreamController::class, 'serveDokumen']);
+});
+
 

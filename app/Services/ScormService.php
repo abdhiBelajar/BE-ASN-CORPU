@@ -21,7 +21,7 @@ class ScormService
     {
         $folderName = 'scorm_' . date('Ymd_His') . '_' . Str::random(8);
         $relativeFolder = 'scorm/' . $folderName;
-        $destPath = Storage::disk('public')->path($relativeFolder);
+        $destPath = Storage::disk('private')->path($relativeFolder);
 
         if (!File::isDirectory($destPath)) {
             File::makeDirectory($destPath, 0755, true);
@@ -87,10 +87,10 @@ class ScormService
             throw new \Exception('Berkas SCORM tidak valid: Tidak ditemukan file peluncur (imsmanifest.xml atau index.html).');
         }
 
-        $publicUrl = '/storage/' . $relativeFolder . '/' . ltrim($entryRelPath, '/\\');
+        $mediaUrl = '/api/media/' . $relativeFolder . '/' . ltrim($entryRelPath, '/\\');
 
         return [
-            'url' => str_replace('\\', '/', $publicUrl),
+            'url' => str_replace('\\', '/', $mediaUrl),
             'folder_name' => $folderName,
         ];
     }
@@ -268,17 +268,17 @@ class ScormService
     }
 
     /**
-     * Hapus folder SCORM dari public storage jika tautannya bertipe lokal
+     * Hapus folder SCORM dari private/public storage jika tautannya bertipe lokal
      */
     public function deleteScormByUrl(?string $url): void
     {
-        if (!$url || !str_contains($url, '/storage/scorm/')) {
+        if (!$url) {
             return;
         }
 
         try {
-            // Contoh URL: /storage/scorm/scorm_20261001_1234_abcd/index.html
-            if (preg_match('#/storage/scorm/([^/]+)#', $url, $matches)) {
+            // Contoh URL: /storage/scorm/scorm_xxx/... atau /api/media/scorm/scorm_xxx/...
+            if (preg_match('#(?:/storage/scorm/|/api/media/scorm/|scorm/)([^/?#]+)#', $url, $matches)) {
                 $folder = $matches[1];
                 $this->cleanupFolder($folder);
             }
@@ -290,6 +290,9 @@ class ScormService
     public function cleanupFolder(string $folderName): void
     {
         $dir = 'scorm/' . $folderName;
+        if (Storage::disk('private')->exists($dir)) {
+            Storage::disk('private')->deleteDirectory($dir);
+        }
         if (Storage::disk('public')->exists($dir)) {
             Storage::disk('public')->deleteDirectory($dir);
         }

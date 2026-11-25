@@ -85,14 +85,36 @@ class StorageManagerService
             'formatted'   => self::formatBytes($backupBytes),
         ];
 
+        // Hitung juga folder private media (SCORM, H5P, video, dokumen)
+        $privateDir = storage_path('app/private');
+        $privateBytes = 0;
+        $privateFiles = 0;
+        if (File::exists($privateDir)) {
+            $pFiles = File::allFiles($privateDir);
+            $privateFiles = count($pFiles);
+            foreach ($pFiles as $f) {
+                $privateBytes += $f->getSize();
+            }
+        }
+        $categoriesData['private'] = [
+            'nama'        => 'Private Media (SCORM/H5P/Materi)',
+            'folder'      => 'private',
+            'files_count' => $privateFiles,
+            'bytes'       => $privateBytes,
+            'formatted'   => self::formatBytes($privateBytes),
+        ];
+
         $diskPath = storage_path();
         $freeDiskBytes = disk_free_space($diskPath) ?: 0;
         $totalDiskBytes = disk_total_space($diskPath) ?: 0;
 
+        $totalUsedCombined = $totalUsedBytes + $backupBytes + $privateBytes;
+        $totalFilesCombined = $totalFilesCount + $backupFiles + $privateFiles;
+
         return [
-            'total_used_bytes' => $totalUsedBytes + $backupBytes,
-            'total_used_formatted' => self::formatBytes($totalUsedBytes + $backupBytes),
-            'total_files'      => $totalFilesCount + $backupFiles,
+            'total_used_bytes' => $totalUsedCombined,
+            'total_used_formatted' => self::formatBytes($totalUsedCombined),
+            'total_files'      => $totalFilesCombined,
             'free_disk_bytes'  => $freeDiskBytes,
             'free_disk_formatted' => self::formatBytes($freeDiskBytes),
             'total_disk_bytes' => $totalDiskBytes,
@@ -199,17 +221,17 @@ class StorageManagerService
                 }
             }
 
-            // B. Materi & Modul (termasuk paket H5P & SCORM)
+            // B. Materi & Modul (termasuk paket H5P & SCORM baik public maupun private)
             $materiFiles = Materi::pluck('tautan_atau_berkas')->filter()->all();
             foreach ($materiFiles as $f) {
                 if (empty($f) || filter_var($f, FILTER_VALIDATE_URL)) continue;
-                $cleanPath = ltrim(str_replace(['/storage/', 'storage/', 'public/'], '', $f), '/');
+                $cleanPath = ltrim(str_replace(['/api/media/', 'api/media/', '/storage/', 'storage/', 'public/', 'private/'], '', $f), '/');
                 $dbReferencedFiles[basename($cleanPath)] = true;
 
                 // Deteksi direktori paket terkompresi (H5P / SCORM)
-                if (preg_match('#^(h5p/[^/]+)#', $cleanPath, $matches)) {
+                if (preg_match('#(?:^|/)(h5p/[^/?#]+)#', $cleanPath, $matches)) {
                     $activePackageDirs[] = $matches[1];
-                } elseif (preg_match('#^(scorm/[^/]+)#', $cleanPath, $matches)) {
+                } elseif (preg_match('#(?:^|/)(scorm/[^/?#]+)#', $cleanPath, $matches)) {
                     $activePackageDirs[] = $matches[1];
                 }
             }

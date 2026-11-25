@@ -21,7 +21,7 @@ class H5pService
     {
         $folderName = 'h5p_' . date('Ymd_His') . '_' . Str::random(8);
         $relativeFolder = 'h5p/' . $folderName;
-        $destPath = Storage::disk('public')->path($relativeFolder);
+        $destPath = Storage::disk('private')->path($relativeFolder);
 
         if (!File::isDirectory($destPath)) {
             File::makeDirectory($destPath, 0755, true);
@@ -103,10 +103,10 @@ class H5pService
         $indexHtmlContent = $this->generatePlayerHtml();
         File::put($destPath . '/index.html', $indexHtmlContent);
 
-        $publicUrl = '/storage/' . $relativeFolder . '/index.html';
+        $mediaUrl = '/api/media/' . $relativeFolder . '/index.html';
 
         return [
-            'url' => str_replace('\\', '/', $publicUrl),
+            'url' => str_replace('\\', '/', $mediaUrl),
             'folder_name' => $folderName,
         ];
     }
@@ -486,16 +486,17 @@ HTML;
     }
 
     /**
-     * Hapus folder H5P dari public storage jika tautannya bertipe lokal
+     * Hapus folder H5P dari private/public storage jika tautannya bertipe lokal
      */
     public function deleteH5pByUrl(?string $url): void
     {
-        if (!$url || !str_contains($url, '/storage/h5p/')) {
+        if (!$url) {
             return;
         }
 
         try {
-            if (preg_match('#/storage/h5p/([^/]+)#', $url, $matches)) {
+            // Contoh URL: /storage/h5p/h5p_xxx/... atau /api/media/h5p/h5p_xxx/...
+            if (preg_match('#(?:/storage/h5p/|/api/media/h5p/|h5p/)([^/?#]+)#', $url, $matches)) {
                 $folder = $matches[1];
                 $this->cleanupFolder($folder);
             }
@@ -507,6 +508,9 @@ HTML;
     public function cleanupFolder(string $folderName): void
     {
         $dir = 'h5p/' . $folderName;
+        if (Storage::disk('private')->exists($dir)) {
+            Storage::disk('private')->deleteDirectory($dir);
+        }
         if (Storage::disk('public')->exists($dir)) {
             Storage::disk('public')->deleteDirectory($dir);
         }
