@@ -330,15 +330,15 @@ class PenggunaController extends Controller
                 $pengguna->nama_lengkap = $request->nama_lengkap;
             }
 
-            if ($request->has('unit_kerja')) {
-                $pengguna->unit_kerja = $request->unit_kerja;
+            if ($request->exists('unit_kerja')) {
+                $pengguna->unit_kerja = $request->filled('unit_kerja') ? trim($request->unit_kerja) : null;
             }
 
             if ($request->has('email')) {
                 $pengguna->email = $request->email;
             }
 
-            if ($request->has('jabatan')) {
+            if ($request->exists('jabatan')) {
                 $pengguna->jabatan = $request->filled('jabatan') ? trim($request->jabatan) : null;
             }
 

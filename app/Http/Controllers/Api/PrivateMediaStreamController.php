@@ -219,7 +219,13 @@ class PrivateMediaStreamController extends Controller
         }
 
         try {
-            $decrypted = Crypt::decryptString($token);
+            $decrypted = null;
+            try {
+                $decrypted = Crypt::decryptString($token);
+            } catch (\Illuminate\Contracts\Encryption\DecryptException $e) {
+                // Tangani kasus ketika karakter '+' pada base64 URL diubah menjadi spasi oleh PHP query parser
+                $decrypted = Crypt::decryptString(str_replace(' ', '+', $token));
+            }
             $data = json_decode($decrypted, true);
 
             if (!is_array($data) || !isset($data['expires_at'])) {
