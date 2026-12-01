@@ -13,10 +13,12 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use SimpleSoftwareIO\QrCode\Facades\QrCode;
 
 class CertificateService
 {
+    public const MAX_IMPORT_FILES = 60;
     /**
      * Romawi bulan untuk penomoran surat dinas
      */
@@ -750,6 +752,13 @@ class CertificateService
                         }
 
                         // Berikan prefiks unik pada targetPath temporer agar berkas dengan nama sama tidak saling menimpa
+                        if (count($fileList) >= self::MAX_IMPORT_FILES) {
+                            $zip->close();
+                            throw ValidationException::withMessages([
+                                'file_zip' => ['Arsip ZIP melebihi batas maksimal ' . self::MAX_IMPORT_FILES . ' file sertifikat per unggahan.'],
+                            ]);
+                        }
+
                         $targetPath = $tempExtractDir . DIRECTORY_SEPARATOR . uniqid('pdf_', true) . '_' . $baseName;
                         $entryContent = $zip->getFromIndex($i);
                         if ($entryContent === false) {
@@ -784,6 +793,11 @@ class CertificateService
             }
 
             $totalProcessed = count($fileList);
+            if ($totalProcessed > self::MAX_IMPORT_FILES) {
+                throw ValidationException::withMessages([
+                    'files' => ['Maksimal ' . self::MAX_IMPORT_FILES . ' file sertifikat per proses impor (terdeteksi ' . $totalProcessed . ' berkas).'],
+                ]);
+            }
             $berhasilBaru = 0;
             $berhasilDiperbarui = 0;
             $successes = [];

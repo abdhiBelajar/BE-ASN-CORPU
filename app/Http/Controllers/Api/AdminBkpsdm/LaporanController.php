@@ -879,11 +879,14 @@ class LaporanController extends Controller
      */
     public function importTte(Request $request)
     {
+        $maxFiles = \App\Services\CertificateService::MAX_IMPORT_FILES;
         $request->validate([
             'pembelajaran_id' => 'required|exists:pembelajaran,pembelajaran_id',
             'file_zip' => 'nullable|file|mimes:zip|max:102400',
-            'files' => 'nullable|array',
+            'files' => "nullable|array|max:{$maxFiles}",
             'files.*' => 'file|mimes:pdf|max:10240',
+        ], [
+            'files.max' => "Maksimal {$maxFiles} file sertifikat PDF dalam satu kali proses impor.",
         ]);
 
         if (!$request->hasFile('file_zip') && !$request->hasFile('files')) {
