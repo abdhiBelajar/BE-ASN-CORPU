@@ -25,11 +25,19 @@ class CertificateCompressionTest extends TestCase
 
         $kpk1 = public_path('template_kpk_page1.jpg');
         $this->assertFileExists($kpk1);
-        $this->assertLessThanOrEqual(200000, filesize($kpk1), 'template_kpk_page1.jpg harus <= 200 KB');
+        $this->assertLessThanOrEqual(85000, filesize($kpk1), 'template_kpk_page1.jpg harus <= 85 KB');
 
         $kpk2 = public_path('template_kpk_page2.jpg');
         $this->assertFileExists($kpk2);
-        $this->assertLessThanOrEqual(160000, filesize($kpk2), 'template_kpk_page2.jpg harus <= 160 KB');
+        $this->assertLessThanOrEqual(70000, filesize($kpk2), 'template_kpk_page2.jpg harus <= 70 KB');
+
+        $tte1 = public_path('template_tte_page1.jpg');
+        $this->assertFileExists($tte1);
+        $this->assertLessThanOrEqual(85000, filesize($tte1), 'template_tte_page1.jpg harus <= 85 KB');
+
+        $tte2 = public_path('template_tte_page2.jpg');
+        $this->assertFileExists($tte2);
+        $this->assertLessThanOrEqual(70000, filesize($tte2), 'template_tte_page2.jpg harus <= 70 KB');
     }
 
     public function test_is_draft_outdated_detects_files_over_400kb()
@@ -161,8 +169,86 @@ class CertificateCompressionTest extends TestCase
         $output = $pdf->output();
         $size = strlen($output);
 
-        $this->assertGreaterThan(100000, $size, 'PDF KPK 2 halaman harus memuat 2 halaman gambar');
-        $this->assertLessThan(360000, $size, 'Ukuran PDF KPK 2 halaman harus < 360 KB (saat ini: ' . round($size / 1024, 1) . ' KB)');
-        $this->assertLessThan(400000, $size, 'Ukuran PDF KPK 2 halaman harus memenuhi batas < 400 KB');
+        $this->assertGreaterThan(50000, $size, 'PDF KPK 2 halaman harus memuat 2 halaman gambar');
+        $this->assertLessThanOrEqual(153600, $size, 'Ukuran PDF KPK 2 halaman harus <= 150 KB (saat ini: ' . round($size / 1024, 1) . ' KB)');
+        $this->assertLessThan(150000, $size, 'Ukuran PDF KPK 2 halaman harus < 150.000 bytes (saat ini: ' . $size . ' bytes)');
+    }
+
+    public function test_render_non_kpk_tte_certificate_two_pages_pdf_size_under_150kb()
+    {
+        $service = new CertificateService();
+
+        $pembelajaran = new Pembelajaran([
+            'pembelajaran_id' => 12,
+            'judul_pembelajaran' => 'Pengelolaan Keuangan BLUD dan Perbendaharaan Daerah',
+            'kategori' => 'Teknis',
+            'memerlukan_tte' => true,
+        ]);
+        $pembelajaran->setRelation('pembelajaranJp', collect());
+        $pembelajaran->setRelation('komunitas', null);
+        $pembelajaran->setRelation('kategoriKursus', null);
+        $pembelajaran->setRelation('moduls', collect());
+
+        $pendaftaran = new PendaftaranPembelajaran([
+            'pendaftaran_id' => 3,
+            'pembelajaran_id' => 12,
+        ]);
+        $pendaftaran->setRelation('pembelajaran', $pembelajaran);
+        $pendaftaran->setRelation('pengguna', null);
+
+        $sertifikat = new Sertifikat([
+            'sertifikat_id' => 'c-tte-test',
+            'verification_code' => 'BKPSDM-TEST-003',
+            'nomor_sertifikat' => '800/0003/XI/BKPSDM/2026',
+            'nama_lengkap_snapshot' => 'Made Adi Putra, S.E.',
+            'nip_snapshot' => '199001012020121003',
+            'unit_kerja_snapshot' => 'RSUD Kabupaten Buleleng',
+            'jp_snapshot' => 12.0,
+            'tanggal_terbit' => now(),
+            'status_tte' => Sertifikat::STATUS_DRAFT_READY,
+        ]);
+        $sertifikat->setRelation('pendaftaran', $pendaftaran);
+
+        $pdf = $service->renderPdf($sertifikat);
+        $output = $pdf->output();
+        $size = strlen($output);
+
+        $this->assertGreaterThan(50000, $size, 'PDF TTE Non-KPK 2 halaman harus memuat 2 halaman gambar');
+        $this->assertLessThanOrEqual(153600, $size, 'Ukuran PDF TTE Non-KPK 2 halaman harus <= 150 KB (saat ini: ' . round($size / 1024, 1) . ' KB)');
+        $this->assertLessThan(150000, $size, 'Ukuran PDF TTE Non-KPK 2 halaman harus < 150.000 bytes (saat ini: ' . $size . ' bytes)');
+    }
+
+    public function test_is_draft_outdated_detects_tte_two_page_files_over_150kb()
+    {
+        Storage::fake('local');
+        $service = new CertificateService();
+
+        $pembelajaran = new Pembelajaran([
+            'pembelajaran_id' => 13,
+            'judul_pembelajaran' => 'Kursus TTE Uji',
+            'kategori' => 'KPK',
+        ]);
+        $pendaftaran = new PendaftaranPembelajaran(['pendaftaran_id' => 4, 'pembelajaran_id' => 13]);
+        $pendaftaran->setRelation('pembelajaran', $pembelajaran);
+
+        $sertifikat = new Sertifikat([
+            'sertifikat_id' => 'c-tte-outdated',
+            'status_tte' => Sertifikat::STATUS_DRAFT_READY,
+            'draft_file_path' => 'certificates/pembelajaran_13/drafts/test_tte_draft.pdf',
+        ]);
+        $sertifikat->setRelation('pendaftaran', $pendaftaran);
+
+        $dummyPath = Storage::disk('local')->path('certificates/pembelajaran_13/drafts/test_tte_draft.pdf');
+        @mkdir(dirname($dummyPath), 0755, true);
+
+        // File lama berukuran 322 KB (> 150 KB) harus terdeteksi outdated meskipun timestamp baru
+        file_put_contents($dummyPath, str_repeat('A', 329000));
+        touch($dummyPath, time() + 100);
+        $this->assertTrue($service->isDraftOutdated($sertifikat, $dummyPath), 'Draft Ber-TTE 2 halaman > 150 KB harus dideteksi sebagai outdated');
+
+        // File baru berukuran 142 KB (<= 150 KB) dengan timestamp terbaru tidak boleh outdated
+        file_put_contents($dummyPath, str_repeat('B', 145000));
+        touch($dummyPath, time() + 100);
+        $this->assertFalse($service->isDraftOutdated($sertifikat, $dummyPath), 'Draft Ber-TTE 2 halaman <= 150 KB dengan timestamp baru tidak boleh outdated');
     }
 }

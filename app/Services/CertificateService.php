@@ -54,13 +54,19 @@ class CertificateService
     }
 
     /**
-     * Memastikan berkas JPEG teroptimasi tersedia.
-     * Jika belum ada namun berkas PNG sumber ada, lakukan konversi/kompresi otomatis dengan GD.
+     * Memastikan berkas JPEG teroptimasi tersedia dengan dimensi target yang diminta.
+     * Jika belum ada atau dimensinya belum sesuai dan berkas PNG sumber ada, lakukan konversi/kompresi otomatis dengan GD.
      */
     public static function ensureOptimizedJpeg(string $pngPath, string $jpgPath, int $targetW = 2100, int $targetH = 1485, int $quality = 80): string
     {
         if (file_exists($jpgPath) && filesize($jpgPath) > 0) {
-            return $jpgPath;
+            $imgInfo = @getimagesize($jpgPath);
+            if ($imgInfo && (int) $imgInfo[0] === $targetW && (int) $imgInfo[1] === $targetH) {
+                return $jpgPath;
+            }
+            if (!file_exists($pngPath) || !extension_loaded('gd')) {
+                return $jpgPath;
+            }
         }
 
         if (file_exists($pngPath) && extension_loaded('gd')) {
@@ -213,10 +219,10 @@ class CertificateService
             return self::$cachedKpkPage1Bg;
         }
 
-        // Prioritaskan file JPEG yang sudah dikompresi efisien
+        // Prioritaskan file JPEG yang sudah dikompresi efisien (target PDF <= 150 KB)
         $jpgPath = public_path('template_kpk_page1.jpg');
         $pngPath = public_path('template_kpk_page1.png');
-        $path = self::ensureOptimizedJpeg($pngPath, $jpgPath, 2100, 1485, 80);
+        $path = self::ensureOptimizedJpeg($pngPath, $jpgPath, 1400, 990, 64);
 
         if (file_exists($path)) {
             $mime = str_ends_with($path, '.png') ? 'image/png' : 'image/jpeg';
@@ -236,10 +242,10 @@ class CertificateService
             return self::$cachedKpkPage2Bg;
         }
 
-        // Prioritaskan file JPEG yang sudah dikompresi efisien
+        // Prioritaskan file JPEG yang sudah dikompresi efisien (target PDF <= 150 KB)
         $jpgPath = public_path('template_kpk_page2.jpg');
         $pngPath = public_path('template_kpk_page2.png');
-        $path = self::ensureOptimizedJpeg($pngPath, $jpgPath, 2100, 1485, 80);
+        $path = self::ensureOptimizedJpeg($pngPath, $jpgPath, 1400, 990, 64);
 
         if (file_exists($path)) {
             $mime = str_ends_with($path, '.png') ? 'image/png' : 'image/jpeg';
@@ -262,7 +268,7 @@ class CertificateService
 
         $jpgPath = public_path('template_tte_page1.jpg');
         $pngPath = public_path('template_tte_page1.png');
-        $path = self::ensureOptimizedJpeg($pngPath, $jpgPath, 2100, 1485, 80);
+        $path = self::ensureOptimizedJpeg($pngPath, $jpgPath, 1400, 990, 64);
 
         if (file_exists($path)) {
             $mime = str_ends_with($path, '.png') ? 'image/png' : 'image/jpeg';
@@ -285,7 +291,7 @@ class CertificateService
 
         $jpgPath = public_path('template_tte_page2.jpg');
         $pngPath = public_path('template_tte_page2.png');
-        $path = self::ensureOptimizedJpeg($pngPath, $jpgPath, 2100, 1485, 80);
+        $path = self::ensureOptimizedJpeg($pngPath, $jpgPath, 1400, 990, 64);
 
         if (file_exists($path)) {
             $mime = str_ends_with($path, '.png') ? 'image/png' : 'image/jpeg';
@@ -612,7 +618,7 @@ class CertificateService
     /**
      * Memeriksa apakah berkas draft di storage private perlu diregenerasi:
      * 1. Berkas fisik tidak ada atau berukuran 0
-     * 2. Berkas draft masih berukuran template lama yang belum terkompresi (> 400 KB)
+     * 2. Berkas draft masih berukuran template lama (> 150 KB untuk Ber-TTE 2 halaman, > 400 KB untuk reguler)
      * 3. Berkas draft dibuat sebelum pembaruan template blade sertifikat atau aset gambar (filemtime > filemtime draft)
      */
     public function isDraftOutdated(Sertifikat $sertifikat, ?string $diskPath = null): bool
@@ -626,23 +632,33 @@ class CertificateService
             return true;
         }
 
-        // Target kompresi sertifikat: <= 400 KB (400.000 bytes)
-        if (filesize($diskPath) > 400000) {
+        $pembelajaran = $sertifikat->pendaftaran?->pembelajaran;
+        $isKpk = $pembelajaran ? $pembelajaran->isKpkCourse() : false;
+        $has2Pages = $pembelajaran ? $pembelajaran->hasJpAttachment() : false;
+
+        // Target kompresi sertifikat: <= 150 KB (153.600 bytes) untuk Ber-TTE 2 halaman, <= 400 KB untuk reguler
+        $maxDraftBytes = $has2Pages ? 153600 : 400000;
+        if (filesize($diskPath) > $maxDraftBytes) {
             return true;
         }
 
-        $pembelajaran = $sertifikat->pendaftaran?->pembelajaran;
-        $isKpk = $pembelajaran ? $pembelajaran->isKpkCourse() : false;
-        $templateView = $isKpk ? 'pdf/sertifikat_kpk.blade.php' : 'pdf/sertifikat.blade.php';
+        $templateView = $has2Pages ? 'pdf/sertifikat_kpk.blade.php' : 'pdf/sertifikat.blade.php';
         $templatePath = resource_path("views/{$templateView}");
 
         if (file_exists($templatePath) && filemtime($templatePath) > filemtime($diskPath)) {
             return true;
         }
 
-        $bgJpgPath = $isKpk ? public_path('template_kpk_page1.jpg') : public_path('template_sertifikat_bg.jpg');
-        if (file_exists($bgJpgPath) && filemtime($bgJpgPath) > filemtime($diskPath)) {
-            return true;
+        $bgPaths = $has2Pages
+            ? ($isKpk
+                ? [public_path('template_kpk_page1.jpg'), public_path('template_kpk_page2.jpg')]
+                : [public_path('template_tte_page1.jpg'), public_path('template_tte_page2.jpg')])
+            : [public_path('template_sertifikat_bg.jpg')];
+
+        foreach ($bgPaths as $bgJpgPath) {
+            if (file_exists($bgJpgPath) && filemtime($bgJpgPath) > filemtime($diskPath)) {
+                return true;
+            }
         }
 
         return false;
