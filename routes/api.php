@@ -3,6 +3,7 @@
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\SsoController;
 use App\Http\Controllers\Api\AdminBkpsdm\DashboardController;
 use App\Http\Controllers\Api\AdminBkpsdm\PenggunaController;
 use App\Http\Controllers\Api\AdminBkpsdm\KomunitasController;
@@ -23,6 +24,12 @@ Route::post('/forgot-password', [AuthController::class, 'forgotPassword'])->midd
 Route::post('/forgot-password/verify', [AuthController::class, 'verifyOtp'])->middleware('throttle:verify-otp');
 Route::post('/forgot-password/resend', [AuthController::class, 'resendOtp'])->middleware('throttle:resend-otp');
 Route::post('/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:reset-sandi');
+
+// Integrasi SSO SANG BULELENG (Keycloak OpenID Connect)
+Route::get('/sso/login-url', [SsoController::class, 'loginUrl'])->middleware('throttle:30,1');
+Route::post('/sso/callback', [SsoController::class, 'callback'])->middleware('throttle:20,1');
+Route::post('/sso/backchannel-logout', [SsoController::class, 'backchannelLogout'])->middleware('throttle:60,1');
+Route::post('/sso/logout', [SsoController::class, 'logout'])->middleware('auth:sanctum');
 
 // Verifikasi Sertifikat Publik (Bisa diakses tanpa login saat QR Code discan)
 Route::get('/sertifikat/validasi/{code}', [\App\Http\Controllers\Api\CertificateVerificationController::class, 'verify'])

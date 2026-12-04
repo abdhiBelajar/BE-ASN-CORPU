@@ -82,3 +82,5 @@ Thumbs.db
 # 8. Firebase
 # ===============================
 /storage/app/firebase/
+
+/jmeter-load-test/

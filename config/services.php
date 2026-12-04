@@ -45,4 +45,16 @@ return [
         'secret_key' => env('RECAPTCHA_SECRET_KEY', '6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe'),
     ],
 
+    'sso' => [
+        'enabled' => filter_var(env('SSO_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'issuer' => rtrim((string) env('SSO_ISSUER', 'https://sso.bllkom.site/kc/realms/Buleleng'), '/'),
+        'portal_url' => rtrim((string) env('SSO_PORTAL_URL', 'https://sso.bllkom.site'), '/'),
+        'client_id' => (string) env('SSO_CLIENT_ID', ''),
+        'client_secret' => (string) env('SSO_CLIENT_SECRET', ''),
+        'redirect_uri' => (string) env('SSO_REDIRECT_URI', 'http://localhost:5173/sso/callback'),
+        'scopes' => (string) env('SSO_SCOPES', 'openid profile email'),
+        'verify_ssl' => filter_var(env('SSO_VERIFY_SSL', true), FILTER_VALIDATE_BOOLEAN),
+        'auto_provision' => filter_var(env('SSO_AUTO_PROVISION', true), FILTER_VALIDATE_BOOLEAN),
+    ],
+
 ];

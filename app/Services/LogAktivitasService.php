@@ -21,6 +21,8 @@ class LogAktivitasService
         'otp',
         'otp_code',
         'access_token',
+        'id_token',
+        'logout_token',
         'remember_token',
         'secret',
     ];

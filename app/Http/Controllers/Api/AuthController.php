@@ -171,7 +171,21 @@ class AuthController extends Controller
         // Generate token Sanctum
         $token = $pengguna->createToken('auth_token')->plainTextToken;
 
-        // Ambil daftar peran multi-role yang sah
+        $userData = self::buildAuthenticatedUserPayload($pengguna);
+
+        return response()->json([
+            'message' => 'Login berhasil',
+            'access_token' => $token,
+            'token_type' => 'Bearer',
+            'user' => $userData
+        ])->withCookie($deviceCookie);
+    }
+
+    /**
+     * Susun payload user terautentikasi yang konsisten untuk login lokal dan SSO.
+     */
+    public static function buildAuthenticatedUserPayload(Pengguna $pengguna): array
+    {
         $roles = $pengguna->roles_list;
         $activeRole = in_array($pengguna->peran, $roles, true) ? $pengguna->peran : ($roles[0] ?? 'peserta');
 
@@ -194,12 +208,7 @@ class AuthController extends Controller
             $userData['komunitas_id'] = $komunitasId;
         }
 
-        return response()->json([
-            'message' => 'Login berhasil',
-            'access_token' => $token,
-            'token_type' => 'Bearer',
-            'user' => $userData
-        ])->withCookie($deviceCookie);
+        return $userData;
     }
 
     public function me(Request $request)

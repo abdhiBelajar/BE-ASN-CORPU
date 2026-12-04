@@ -164,4 +164,98 @@ class PenggunaProvisioningService
 
         return $stats;
     }
+
+    /**
+     * Normalisasi nilai rumpun_jabatan agar selalu cocok dengan ENUM('JPT', 'JA', 'JF', 'JP') di tabel pengguna.
+     */
+    public static function normalizeRumpunJabatan(?string $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        $normalized = strtoupper(trim($value));
+        if ($normalized === '') {
+            return null;
+        }
+
+        if ($normalized === 'PELAKSANA') {
+            return 'JP';
+        }
+
+        return in_array($normalized, ['JPT', 'JA', 'JF', 'JP'], true) ? $normalized : null;
+    }
+
+    /**
+     * Auto-provisioning ASN baru yang login via SSO namun belum tercatat di tabel pengguna.
+     */
+    public function provisionFromSso(string $nip, string $sub, ?array $simpegData = null, array $ssoClaims = []): Pengguna
+    {
+        $rawEmail = $simpegData['email'] ?? $ssoClaims['email'] ?? null;
+        $emailValid = null;
+
+        if (!empty($rawEmail)) {
+            $normalizedEmail = strtolower(trim((string) $rawEmail));
+            if (strlen($normalizedEmail) <= 100 && filter_var($normalizedEmail, FILTER_VALIDATE_EMAIL)) {
+                $exists = Pengguna::withTrashed()->where('email', $normalizedEmail)->exists();
+                if ($exists) {
+                    Log::warning("Email {$normalizedEmail} untuk NIP {$nip} bentrok dengan pengguna lain saat auto-provisioning SSO.");
+                } else {
+                    $emailValid = $normalizedEmail;
+                }
+            }
+        }
+
+        $rawNama = trim((string) ($simpegData['nama_lengkap'] ?? $ssoClaims['name'] ?? $nip));
+        $namaLengkap = mb_substr($rawNama !== '' ? $rawNama : $nip, 0, 200);
+
+        $rawJabatan = isset($simpegData['jabatan']) ? trim((string) $simpegData['jabatan']) : null;
+        $jabatan = ($rawJabatan !== null && $rawJabatan !== '') ? mb_substr($rawJabatan, 0, 150) : null;
+
+        $rawUnitKerja = isset($simpegData['unit_kerja']) ? trim((string) $simpegData['unit_kerja']) : null;
+        $unitKerja = ($rawUnitKerja !== null && $rawUnitKerja !== '') ? mb_substr($rawUnitKerja, 0, 200) : null;
+
+        $rumpunJabatan = self::normalizeRumpunJabatan($simpegData['rumpun_jabatan'] ?? null);
+
+        $pengguna = DB::transaction(function () use (
+            $nip,
+            $sub,
+            $namaLengkap,
+            $emailValid,
+            $jabatan,
+            $rumpunJabatan,
+            $unitKerja
+        ) {
+            $u = new Pengguna([
+                'nip' => $nip,
+                'nama_lengkap' => $namaLengkap,
+                'email' => $emailValid,
+                'peran' => 'peserta',
+                'jabatan' => $jabatan,
+                'rumpun_jabatan' => $rumpunJabatan,
+                'unit_kerja' => $unitKerja,
+                'status' => 'aktif',
+                'external_auth_id' => $sub,
+            ]);
+            $u->acakKataSandi()->save();
+
+            PenggunaPeran::create([
+                'pengguna_id' => $u->pengguna_id,
+                'peran' => 'peserta',
+            ]);
+
+            return $u;
+        });
+
+        LogAktivitasService::log([
+            'user' => $pengguna,
+            'module' => 'AUTENTIKASI',
+            'action' => 'SSO_AUTO_PROVISION',
+            'status' => 'sukses',
+            'severity' => 'info',
+            'description' => "Auto-provisioning akun peserta baru melalui SSO untuk {$pengguna->nama_lengkap} (NIP: {$pengguna->nip})",
+        ]);
+
+        return $pengguna;
+    }
 }
