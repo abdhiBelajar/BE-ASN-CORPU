@@ -521,24 +521,54 @@ class PembelajaranController extends Controller
             return response()->json(['message' => 'Akses ditolak.'], 403);
         }
 
+        $perPage = max(1, min(50, (int) $request->input('per_page', 5)));
+        $requestedPage = max(1, (int) $request->input('page', 1));
+        $rawRating = $request->input('rating');
+        $ratingFilter = (is_numeric($rawRating) && (int) $rawRating >= 1 && (int) $rawRating <= 5)
+            ? (int) $rawRating
+            : null;
+
         $pendaftaranIds = \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $id)
             ->pluck('pendaftaran_id');
 
-        $ulasanList = \App\Models\UlasanPembelajaran::whereIn('pendaftaran_id', $pendaftaranIds)
-            ->with(['pendaftaran.pengguna:pengguna_id,nama_lengkap,nip,unit_kerja,rumpun_jabatan'])
-            ->latest('dikirim_pada')
-            ->get();
-
-        $total = $ulasanList->count();
-        $avg = $total > 0 ? round($ulasanList->avg('skor_rating'), 1) : 0;
+        $ratingCounts = \App\Models\UlasanPembelajaran::whereIn('pendaftaran_id', $pendaftaranIds)
+            ->selectRaw('skor_rating, COUNT(*) as total')
+            ->groupBy('skor_rating')
+            ->pluck('total', 'skor_rating');
 
         $distribusi = [
-            5 => $ulasanList->where('skor_rating', 5)->count(),
-            4 => $ulasanList->where('skor_rating', 4)->count(),
-            3 => $ulasanList->where('skor_rating', 3)->count(),
-            2 => $ulasanList->where('skor_rating', 2)->count(),
-            1 => $ulasanList->where('skor_rating', 1)->count(),
+            5 => (int) ($ratingCounts[5] ?? $ratingCounts['5'] ?? 0),
+            4 => (int) ($ratingCounts[4] ?? $ratingCounts['4'] ?? 0),
+            3 => (int) ($ratingCounts[3] ?? $ratingCounts['3'] ?? 0),
+            2 => (int) ($ratingCounts[2] ?? $ratingCounts['2'] ?? 0),
+            1 => (int) ($ratingCounts[1] ?? $ratingCounts['1'] ?? 0),
         ];
+        $total = array_sum($distribusi);
+        $weightedSum = ($distribusi[5] * 5)
+            + ($distribusi[4] * 4)
+            + ($distribusi[3] * 3)
+            + ($distribusi[2] * 2)
+            + ($distribusi[1] * 1);
+        $avg = $total > 0 ? round($weightedSum / $total, 1) : 0;
+
+        $query = \App\Models\UlasanPembelajaran::whereIn('pendaftaran_id', $pendaftaranIds);
+        if ($ratingFilter !== null) {
+            $query->where('skor_rating', $ratingFilter);
+        }
+
+        $filteredTotal = (clone $query)->count();
+        $lastPage = max(1, (int) ceil($filteredTotal / $perPage));
+        $currentPage = min($requestedPage, $lastPage);
+
+        $ulasanList = $query
+            ->with(['pendaftaran.pengguna:pengguna_id,nama_lengkap,nip,unit_kerja,rumpun_jabatan'])
+            ->orderByDesc('dikirim_pada')
+            ->orderByDesc('ulasan_id')
+            ->forPage($currentPage, $perPage)
+            ->get();
+
+        $from = $filteredTotal > 0 ? (($currentPage - 1) * $perPage) + 1 : 0;
+        $to = $filteredTotal > 0 ? min($filteredTotal, $currentPage * $perPage) : 0;
 
         $formatted = $ulasanList->map(function ($u) {
             return [
@@ -554,7 +584,7 @@ class PembelajaranController extends Controller
                     'rumpun_jabatan' => $u->pendaftaran?->pengguna?->rumpun_jabatan ?? '-',
                 ]
             ];
-        });
+        })->values();
 
         return response()->json([
             'message' => 'Ulasan pembelajaran berhasil diambil',
@@ -564,7 +594,15 @@ class PembelajaranController extends Controller
                     'rata_rata' => $avg,
                     'distribusi' => $distribusi,
                 ],
-                'ulasan' => $formatted
+                'ulasan' => $formatted,
+                'meta' => [
+                    'current_page' => $currentPage,
+                    'last_page' => $lastPage,
+                    'per_page' => $perPage,
+                    'total' => $filteredTotal,
+                    'from' => $from,
+                    'to' => $to,
+                ],
             ]
         ]);
     }
