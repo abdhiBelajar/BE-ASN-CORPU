@@ -29,6 +29,23 @@ class AuthController extends Controller
     }
 
     /**
+     * Dapatkan ID sesi perangkat unik dan cookie pendukung
+     */
+    protected function getDeviceSessionId(Request $request): array
+    {
+        $rawDeviceId = $request->cookie('device_session_id')
+            ?: $request->header('X-Device-Session')
+            ?: ($request->hasSession() ? $request->session()->getId() : '');
+        $cleanDeviceId = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) $rawDeviceId);
+        if (strlen($cleanDeviceId) < 12) {
+            $cleanDeviceId = 'dev_' . \Illuminate\Support\Str::random(32);
+        }
+        $deviceCookie = cookie('device_session_id', $cleanDeviceId, 60 * 24 * 365, '/', null, false, false, false, 'Lax');
+
+        return [$cleanDeviceId, $deviceCookie];
+    }
+
+    /**
      * Autentikasi Pengguna (Login)
      * Menggunakan NIP (atau Email) dan Password kustom yang telah dibuat.
      * Dibatasi 3 kali kesempatan gagal; jika 3 kali salah, dikunci selama 3 menit.
@@ -44,14 +61,7 @@ class AuthController extends Controller
         ]);
 
         $identifier = trim($request->nip);
-        $rawDeviceId = $request->cookie('device_session_id')
-            ?: $request->header('X-Device-Session')
-            ?: '';
-        $cleanDeviceId = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) $rawDeviceId);
-        if (strlen($cleanDeviceId) < 12) {
-            $cleanDeviceId = hash('sha256', ($request->header('User-Agent') ?? 'unknown-agent') . '|' . $request->ip());
-        }
-        $deviceCookie = cookie('device_session_id', $cleanDeviceId, 60 * 24 * 365, '/', null, false, false, false, 'Lax');
+        [$cleanDeviceId, $deviceCookie] = $this->getDeviceSessionId($request);
 
         $deviceKey = 'login_failed_device:' . $cleanDeviceId;
         $accountKey = 'login_failed_account:' . strtolower($identifier);
@@ -754,30 +764,10 @@ class AuthController extends Controller
             'recaptcha_token.required' => 'Silakan centang verifikasi "Saya bukan robot" terlebih dahulu.',
         ]);
 
+        [$cleanDeviceId, $deviceCookie] = $this->getDeviceSessionId($request);
+
         $email = strtolower(trim($request->email));
         $nip = $request->filled('nip') ? trim($request->nip) : null;
-        $identifier = $nip ? strtolower($nip) : ($email ? strtolower($email) : null);
-
-        $verifyLockKey = $identifier ? ('email_verify_lockout:' . $identifier) : null;
-        $legacyOtpLockKey = $identifier ? ('otp_verify_lockout:' . $identifier) : null;
-
-        if ($identifier) {
-            // Cek apakah akun sedang terkena lockout 30 menit
-            foreach ([$verifyLockKey, $legacyOtpLockKey] as $lockKey) {
-                if ($lockKey && RateLimiter::tooManyAttempts($lockKey, 3)) {
-                    $seconds = RateLimiter::availableIn($lockKey);
-                    $minutes = ceil($seconds / 60);
-                    return response()->json([
-                        'status' => 'error',
-                        'error_type' => 'locked',
-                        'message' => "Terlalu banyak percobaan verifikasi yang salah (3 kali). Akses dibatasi selama 30 menit demi keamanan. Silakan tunggu {$minutes} menit ({$seconds} detik) sebelum mencoba kembali.",
-                        'retry_after' => $seconds,
-                        'remaining_attempts' => 0,
-                        'locked' => true,
-                    ], 429)->header('Retry-After', $seconds);
-                }
-            }
-        }
 
         $pengguna = null;
         if ($nip) {
@@ -795,7 +785,7 @@ class AuthController extends Controller
                     'status' => 'error',
                     'error_type' => 'nip_not_found',
                     'message' => 'NIP tidak terdaftar dalam pangkalan data pengguna. Silakan periksa kembali NIP Anda.',
-                ], 404);
+                ], 404)->withCookie($deviceCookie);
             }
         } else {
             $pengguna = Pengguna::whereRaw('LOWER(email) = ?', [$email])->first();
@@ -804,7 +794,7 @@ class AuthController extends Controller
                     'status' => 'error',
                     'error_type' => 'email_not_found',
                     'message' => 'Alamat email tidak terdaftar dalam pangkalan data.',
-                ], 404);
+                ], 404)->withCookie($deviceCookie);
             }
         }
 
@@ -816,12 +806,44 @@ class AuthController extends Controller
             ], 403);
         }
 
+        // 1. Cek status blokir sesi / cookie terlebih dahulu
+        $blockedSessionKey = 'forgot_password_session_blocked:' . $cleanDeviceId;
+        if (Cache::get($blockedSessionKey)) {
+            return response()->json([
+                'status' => 'error',
+                'error_type' => 'account_inactive',
+                'message' => 'Akses lupa kata sandi pada sesi/perangkat ini telah dinonaktifkan karena telah mencapai batas 4 kali salah verifikasi. Silakan hubungi Administrator BKPSDM (untuk pergantian email dan pengaktifan kembali).',
+                'locked' => true,
+                'is_blocked' => true,
+            ], 403)->withCookie($deviceCookie);
+        }
+
+        // 2. Cek status akun terlebih dahulu
         if ($pengguna->status !== 'aktif') {
             return response()->json([
                 'status' => 'error',
                 'error_type' => 'account_inactive',
-                'message' => 'Akun dengan NIP ini sedang dinonaktifkan. Hubungi administrator BKPSDM.',
-            ], 403);
+                'message' => 'Akun dengan NIP ini sedang dinonaktifkan oleh Administrator BKPSDM. Silakan hubungi Administrator BKPSDM untuk pengaktifan kembali akun Anda.',
+            ], 403)->withCookie($deviceCookie);
+        }
+
+        $nipKey = strtolower($pengguna->nip);
+        // Batas percobaan dan cooldown dihitung berbasis Sesi / Cookie (bukan by NIP)
+        $attemptsKey = 'forgot_password_session_attempts:' . $cleanDeviceId;
+        $cooldownKey = 'forgot_password_session_cooldown:' . $cleanDeviceId;
+
+        // 3. Cek apakah sesi / perangkat ini sedang dalam masa COOLDOWN 15 MENIT (setelah 3x gagal)
+        if (RateLimiter::tooManyAttempts($cooldownKey, 1)) {
+            $seconds = RateLimiter::availableIn($cooldownKey);
+            $minutes = ceil($seconds / 60);
+            return response()->json([
+                'status' => 'error',
+                'error_type' => 'locked',
+                'message' => "Terlalu banyak percobaan verifikasi yang salah (3 kali). Akses pada sesi ini dibatasi selama 15 menit demi keamanan. Silakan tunggu {$minutes} menit ({$seconds} detik) sebelum mencoba kembali.",
+                'retry_after' => $seconds,
+                'remaining_attempts' => 0,
+                'locked' => true,
+            ], 429)->header('Retry-After', $seconds)->withCookie($deviceCookie);
         }
 
         $registeredEmail = strtolower(trim($pengguna->email ?? ''));
@@ -832,47 +854,82 @@ class AuthController extends Controller
                 'status' => 'error',
                 'error_type' => 'no_registered_email',
                 'message' => 'Akun dengan NIP ini belum memiliki alamat email resmi terdaftar di data kepegawaian. Silakan hubungi Administrator BKPSDM untuk mendaftarkan email resmi Anda terlebih dahulu.',
-            ], 422);
+            ], 422)->withCookie($deviceCookie);
         }
 
-        // Verifikasi Kecocokan Email Terdaftar (Tebak Email Terdaftar)
+        // Verifikasi Kecocokan Email Terdaftar
         if (!hash_equals($registeredEmail, $email)) {
-            if ($verifyLockKey) {
-                RateLimiter::hit($verifyLockKey, 1800);
-                $attempts = RateLimiter::attempts($verifyLockKey);
-                $remaining = max(0, 3 - $attempts);
+            $attempts = (int) Cache::get($attemptsKey, 0) + 1;
+            Cache::put($attemptsKey, $attempts, 86400); // 24 jam
 
-                if ($remaining === 0 || RateLimiter::tooManyAttempts($verifyLockKey, 3)) {
-                    $seconds = RateLimiter::availableIn($verifyLockKey);
-                    $minutes = ceil($seconds / 60);
-                    return response()->json([
-                        'status' => 'error',
-                        'error_type' => 'locked',
-                        'message' => "Alamat email salah. Anda telah 3 kali salah memasukkan alamat email. Akses dibatasi selama 30 menit demi keamanan. Silakan coba kembali setelah {$minutes} menit ({$seconds} detik).",
-                        'retry_after' => $seconds,
-                        'remaining_attempts' => 0,
-                        'locked' => true,
-                    ], 429)->header('Retry-After', $seconds);
-                }
-            } else {
-                $remaining = 2;
+            // PERCOBAAN 1 & 2
+            if ($attempts < 3) {
+                $remaining = 3 - $attempts;
+                return response()->json([
+                    'status' => 'error',
+                    'error_type' => 'email_mismatch',
+                    'message' => "Alamat email tidak sesuai dengan email terdaftar pada akun NIP ini. Sisa percobaan: {$remaining} kali sebelum sesi ini terkunci sementara.",
+                    'remaining_attempts' => $remaining,
+                ], 422)->withCookie($deviceCookie);
             }
+
+            // PERCOBAAN 3 -> MASUK COOLDOWN 15 MENIT PADA SESI/COOKIE
+            if ($attempts === 3) {
+                RateLimiter::hit($cooldownKey, 900); // 15 menit
+                $seconds = 900;
+                return response()->json([
+                    'status' => 'error',
+                    'error_type' => 'locked',
+                    'message' => "Alamat email salah. Anda telah 3 kali salah memasukkan alamat email. Akses pada sesi ini dibatasi selama 15 menit demi keamanan akun. Silakan coba kembali setelah 15 menit.",
+                    'retry_after' => $seconds,
+                    'remaining_attempts' => 0,
+                    'locked' => true,
+                ], 429)->header('Retry-After', $seconds)->withCookie($deviceCookie);
+            }
+
+            // PERCOBAAN 4 (FINAL) -> AKUN OTOMATIS NON-AKTIF DI DATABASE & BLOKIR SESI!
+            $pengguna->status = 'nonaktif';
+            $pengguna->save();
+            $pengguna->tokens()->delete();
+
+            // Batalkan tiket verifikasi yang aktif
+            Verification::where('user_id', $pengguna->pengguna_id)
+                ->where('type', 'reset_password')
+                ->update(['status' => 'invalid']);
+
+            RateLimiter::clear($cooldownKey);
+            Cache::put($blockedSessionKey, true, 86400 * 30);
+            RateLimiter::hit('login_blocked_device:' . $cleanDeviceId, 86400 * 30);
+
+            // Petakan sesi perangkat ini ke NIP akun agar Admin BKPSDM dapat memulihkannya saat mengaktifkan akun
+            $blockedSessions = Cache::get('nip_blocked_sessions:' . $nipKey, []);
+            if (!in_array($cleanDeviceId, $blockedSessions, true)) {
+                $blockedSessions[] = $cleanDeviceId;
+                Cache::put('nip_blocked_sessions:' . $nipKey, $blockedSessions, 86400 * 30);
+            }
+
+            LogAktivitasService::log([
+                'user'        => $pengguna,
+                'module'      => 'AUTENTIKASI',
+                'action'      => 'AKUN_DINONAKTIFKAN_LUPA_PASSWORD',
+                'status'      => 'gagal',
+                'severity'    => 'danger',
+                'nip'         => $pengguna->nip,
+                'description' => "Akun {$pengguna->nama_lengkap} (NIP: {$pengguna->nip}) dinonaktifkan otomatis oleh sistem karena telah 4 kali salah verifikasi lupa kata sandi dari sesi {$cleanDeviceId}. Silakan hubungi Admin BKPSDM.",
+            ]);
 
             return response()->json([
                 'status' => 'error',
-                'error_type' => 'email_mismatch',
-                'message' => "Alamat email tidak sesuai dengan email terdaftar pada akun NIP ini. Sisa percobaan: {$remaining} kali.",
-                'remaining_attempts' => $remaining,
-            ], 422);
+                'error_type' => 'account_inactive',
+                'message' => 'Akun Anda telah dinonaktifkan secara otomatis karena mencapai batas maksimal 4 kali salah verifikasi lupa kata sandi. Silakan hubungi Administrator BKPSDM (untuk pergantian email dan pengaktifan kembali akun).',
+                'locked' => true,
+                'is_blocked' => true,
+            ], 403)->withCookie($deviceCookie);
         }
 
-        // Email cocok! Bersihkan kegagalan percobaan di rate limiter
-        if ($verifyLockKey) {
-            RateLimiter::clear($verifyLockKey);
-        }
-        if ($legacyOtpLockKey) {
-            RateLimiter::clear($legacyOtpLockKey);
-        }
+        // Email cocok! Bersihkan status percobaan pada sesi ini
+        Cache::forget($attemptsKey);
+        RateLimiter::clear($cooldownKey);
 
         // Nonaktifkan verifikasi aktif/valid sebelumnya milik pengguna ini
         Verification::where('user_id', $pengguna->pengguna_id)
@@ -1299,11 +1356,19 @@ class AuthController extends Controller
         RateLimiter::clear('otp_verify_lockout:' . strtolower($pengguna->nip));
         RateLimiter::clear('email_verify_lockout:' . strtolower($pengguna->nip));
         RateLimiter::clear('otp_resend_lockout:' . strtolower($pengguna->nip));
+        Cache::forget('forgot_password_attempts:' . strtolower($pengguna->nip));
+        RateLimiter::clear('forgot_password_cooldown:' . strtolower($pengguna->nip));
+
+        [$cleanDeviceId, $deviceCookie] = $this->getDeviceSessionId($request);
+        Cache::forget('forgot_password_session_attempts:' . $cleanDeviceId);
+        RateLimiter::clear('forgot_password_session_cooldown:' . $cleanDeviceId);
+        Cache::forget('forgot_password_session_blocked:' . $cleanDeviceId);
+        RateLimiter::clear('login_blocked_device:' . $cleanDeviceId);
 
         LogAktivitasService::logAuth('RESET_PASSWORD', $pengguna, "Pengguna {$pengguna->nama_lengkap} (NIP: {$pengguna->nip}) berhasil mengatur kata sandi baru");
 
         return response()->json([
             'message' => 'Kata sandi berhasil dibuat. Silakan masuk dengan kata sandi baru Anda.'
-        ]);
+        ])->withCookie($deviceCookie);
     }
 }
