@@ -110,105 +110,104 @@ class ForgotPasswordController extends Controller
             return back()->with('error', $errMsg);
         }
 
-        // Jika akun belum memiliki email (data awal dari SIMPEG belum ada email)
-        if (empty($user->email)) {
-            // Cek apakah email sudah terpakai oleh akun lain yang sudah aktif
-            $emailTerpakaiAktif = Pengguna::whereRaw('LOWER(email) = ?', [$email])
-                ->where('pengguna_id', '!=', $user->pengguna_id)
-                ->whereNotNull('kata_sandi_diatur_pada')
-                ->exists();
+        $registeredEmail = strtolower(trim($user->email ?? ''));
 
-            if ($emailTerpakaiAktif) {
-                $errMsg = 'Email ini sudah terdaftar pada akun lain yang sudah aktif.';
-                if ($request->wantsJson()) {
-                    return response()->json([
-                        'status' => 'error',
-                        'error_type' => 'email_taken',
-                        'message' => $errMsg,
-                    ], 422);
-                }
-                return back()->with('error', $errMsg);
-            }
-
-            // Bersihkan email jika terpasang di akun lain yang belum diaktivasi (misal sesi testing)
-            Pengguna::whereRaw('LOWER(email) = ?', [$email])
-                ->where('pengguna_id', '!=', $user->pengguna_id)
-                ->whereNull('kata_sandi_diatur_pada')
-                ->update(['email' => null]);
-
-            \App\Models\PegawaiSimpeg::whereRaw('LOWER(email) = ?', [$email])
-                ->where('nip', '!=', $user->nip)
-                ->update(['email' => null]);
-
-            // Simpan email ke tabel pengguna
-            $user->email = $email;
-            $user->save();
-
-            // Sinkronkan juga ke tabel pegawai_simpegs
-            \App\Models\PegawaiSimpeg::where('nip', $user->nip)
-                ->update(['email' => $email]);
-        } elseif (strtolower(trim($user->email)) !== $email) {
-            $errMsg = 'Alamat email tidak sesuai dengan email yang terdaftar pada akun NIP ini. Permintaan OTP ditolak demi keamanan akun.';
+        // Proteksi Keamanan Kritis: Jika akun belum memiliki email terdaftar
+        if (empty($registeredEmail)) {
+            $errMsg = 'Akun dengan NIP ini belum memiliki alamat email resmi terdaftar di data kepegawaian. Silakan hubungi Administrator BKPSDM untuk mendaftarkan email Anda terlebih dahulu.';
             if ($request->wantsJson()) {
                 return response()->json([
                     'status' => 'error',
-                    'error_type' => 'email_mismatch',
+                    'error_type' => 'no_registered_email',
                     'message' => $errMsg,
                 ], 422);
             }
             return back()->with('error', $errMsg);
         }
 
+        // Verifikasi Kecocokan Email Terdaftar
+        if (!hash_equals($registeredEmail, $email)) {
+            if ($identifier) {
+                RateLimiter::hit($verifyLockKey, 1800);
+                $attempts = RateLimiter::attempts($verifyLockKey);
+                $remaining = max(0, 3 - $attempts);
+
+                if ($remaining === 0 || RateLimiter::tooManyAttempts($verifyLockKey, 3)) {
+                    $seconds = RateLimiter::availableIn($verifyLockKey);
+                    $minutes = ceil($seconds / 60);
+                    $errMsg = "Alamat email salah. Anda telah 3 kali salah memasukkan alamat email. Akses dibatasi selama 30 menit demi keamanan akun. Silakan coba kembali setelah {$minutes} menit ({$seconds} detik).";
+                    if ($request->wantsJson()) {
+                        return response()->json([
+                            'status' => 'error',
+                            'error_type' => 'locked',
+                            'message' => $errMsg,
+                            'retry_after' => $seconds,
+                            'remaining_attempts' => 0,
+                            'locked' => true,
+                        ], 429)->header('Retry-After', $seconds);
+                    }
+                    return back()->with('error', $errMsg);
+                }
+            } else {
+                $remaining = 2;
+            }
+
+            $errMsg = "Alamat email tidak sesuai dengan email yang terdaftar pada akun NIP ini. Sisa percobaan: {$remaining} kali.";
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'status' => 'error',
+                    'error_type' => 'email_mismatch',
+                    'message' => $errMsg,
+                    'remaining_attempts' => $remaining,
+                ], 422);
+            }
+            return back()->with('error', $errMsg);
+        }
+
+        if ($identifier) {
+            RateLimiter::clear($verifyLockKey);
+        }
+
         /*
          * Nonaktifkan verification reset_password
-         * sebelumnya yang masih active.
+         * sebelumnya yang masih active/valid.
          */
         Verification::where('user_id', $user->pengguna_id)
             ->where('type', 'reset_password')
-            ->where('status', 'active')
+            ->whereIn('status', ['active', 'valid'])
             ->update([
                 'status' => 'invalid',
             ]);
 
         /*
-         * Generate OTP 6 digit.
-         */
-        $otp = (string) random_int(100000, 999999);
-
-        /*
-         * Buat verification baru.
+         * Buat verification baru yang langsung berstatus 'valid' (tanpa perlu kirim OTP).
          */
         $verification = Verification::create([
             'user_id'   => $user->pengguna_id,
             'unique_id' => (string) Str::uuid(),
-            'otp'       => Hash::make($otp),
+            'otp'       => Hash::make(Str::random(32)),
             'type'      => 'reset_password',
             'send_via'  => 'email',
             'resent'    => 0,
             'attempts'  => 0,
-            'status'    => 'active',
-            'expires_at' => now()->addMinutes(5),
+            'status'    => 'valid',
+            'expires_at' => now()->addMinutes(10),
         ]);
-
-        /*
-         * Kirim email menggunakan Queue.
-         */
-        Mail::to($user->email)
-            ->queue(new ForgotPasswordOtpMail($otp));
 
         if ($request->wantsJson()) {
             return response()->json([
-                'message' => 'Kode OTP telah dikirim ke email Anda.',
+                'status' => 'success',
+                'message' => 'Alamat email terdaftar berhasil diverifikasi. Silakan buat kata sandi baru Anda.',
                 'unique_id' => $verification->unique_id,
             ]);
         }
 
         return redirect()->route(
-            'forgot-password.verify',
+            'forgot-password.reset',
             $verification->unique_id
         )->with(
             'success',
-            'Kode OTP telah dikirim ke email Anda.'
+            'Alamat email terdaftar berhasil diverifikasi. Silakan buat kata sandi baru Anda.'
         );
     }
 
