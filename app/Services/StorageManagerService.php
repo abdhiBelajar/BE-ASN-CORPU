@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Kms\KmsKnowledge;
 use App\Models\Komunitas;
 use App\Models\Materi;
 use App\Models\Modul;
@@ -11,6 +12,7 @@ use App\Models\Sertifikat;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -20,11 +22,12 @@ class StorageManagerService
      * Kategori direktori yang diawasi di dalam storage/app/public
      */
     protected static array $categories = [
-        'sertifikat'  => 'sertifikat',
-        'materi'      => 'materi',
-        'thumbnails'  => 'thumbnails',
-        'komunitas'   => 'komunitas',
-        'modul'       => 'modul',
+        'sertifikat'     => 'sertifikat',
+        'materi'         => 'materi',
+        'thumbnails'     => 'thumbnails',
+        'komunitas'      => 'komunitas',
+        'modul'          => 'modul',
+        'kms_thumbnails' => 'kms_thumbnails',
     ];
 
     /**
@@ -236,12 +239,15 @@ class StorageManagerService
                 }
             }
 
-            // C. Thumbnails Pembelajaran, Modul, Komunitas
+            // C. Thumbnails Pembelajaran, Modul, Komunitas, dan KMS
             $pembelajaranThumbs = Pembelajaran::pluck('thumbnail')->filter()->all();
             $modulThumbs = Modul::pluck('thumbnail')->filter()->all();
             $komunitasThumbs = Komunitas::pluck('thumbnail')->filter()->all();
+            $kmsThumbs = Schema::hasTable('kms_knowledge')
+                ? KmsKnowledge::withTrashed()->pluck('thumbnail_path')->filter()->all()
+                : [];
 
-            foreach (array_merge($pembelajaranThumbs, $modulThumbs, $komunitasThumbs) as $f) {
+            foreach (array_merge($pembelajaranThumbs, $modulThumbs, $komunitasThumbs, $kmsThumbs) as $f) {
                 if (empty($f) || filter_var($f, FILTER_VALIDATE_URL)) continue;
                 $cleanPath = ltrim(str_replace(['/storage/', 'storage/', 'public/'], '', $f), '/');
                 $dbReferencedFiles[basename($cleanPath)] = true;

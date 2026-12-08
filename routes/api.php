@@ -265,4 +265,8 @@ Route::prefix('media')->group(function () {
     Route::get('/dokumen/{filename}', [\App\Http\Controllers\Api\PrivateMediaStreamController::class, 'serveDokumen']);
 });
 
+// Knowledge Management System (KMS) API Routes
+Route::prefix('kms')->group(base_path('routes/kms.php'));
+
+
 

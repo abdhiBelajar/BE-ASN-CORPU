@@ -4,8 +4,17 @@ namespace App\Providers;
 
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Http\Request;
+use App\Models\Kms\KmsAttachment;
+use App\Models\Kms\KmsKnowledge;
+use App\Models\Kms\KmsReview;
+use App\Models\Kms\KmsSubmission;
+use App\Policies\Kms\KmsAttachmentPolicy;
+use App\Policies\Kms\KmsKnowledgePolicy;
+use App\Policies\Kms\KmsReviewPolicy;
+use App\Policies\Kms\KmsSubmissionPolicy;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -22,6 +31,11 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Gate::policy(KmsKnowledge::class, KmsKnowledgePolicy::class);
+        Gate::policy(KmsAttachment::class, KmsAttachmentPolicy::class);
+        Gate::policy(KmsSubmission::class, KmsSubmissionPolicy::class);
+        Gate::policy(KmsReview::class, KmsReviewPolicy::class);
+
         // 1. Rate Limiter Login: Pembatasan ketat per IP dan per NIP target (Anti-Bruteforce & Credential Stuffing)
         RateLimiter::for('login', function (Request $r) {
             if (app()->environment('testing')) {
