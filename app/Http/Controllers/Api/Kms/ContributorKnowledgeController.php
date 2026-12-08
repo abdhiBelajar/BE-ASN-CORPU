@@ -63,6 +63,7 @@ class ContributorKnowledgeController extends Controller
                 'category:category_id,name,slug',
                 'tags:tag_id,name,slug',
                 'attachments',
+                'statementLetter',
                 'submissions' => fn ($q) => $q->orderByDesc('submission_cycle'),
             ]);
 
@@ -118,6 +119,8 @@ class ContributorKnowledgeController extends Controller
             'tags' => 'nullable|array|max:10',
             'tags.*' => 'string|max:60',
             'pdf_file' => 'nullable|file',
+            'statement_letter' => 'nullable|file',
+            'surat_pernyataan' => 'nullable|file',
             'thumbnail' => 'nullable|image|mimes:jpg,jpeg,png,webp',
         ], [
             'title.required' => 'Judul pengetahuan wajib diisi.',
@@ -143,6 +146,16 @@ class ContributorKnowledgeController extends Controller
             $knowledge->load('attachments');
         }
 
+        $statementFile = $request->file('statement_letter') ?: $request->file('surat_pernyataan');
+        if ($statementFile) {
+            $this->attachmentService->validateAndStoreStatementLetter(
+                $statementFile,
+                $knowledge,
+                $request->user()
+            );
+            $knowledge->load('statementLetter');
+        }
+
         return response()->json([
             'message' => 'Draft pengetahuan berhasil disimpan.',
             'data' => $knowledge,
@@ -156,6 +169,7 @@ class ContributorKnowledgeController extends Controller
                 'category',
                 'tags',
                 'attachments',
+                'statementLetter',
                 'contributor:pengguna_id,nama_lengkap,jabatan,unit_kerja',
                 'submissions.reviews.reviewer:pengguna_id,nama_lengkap',
                 'revisions' => fn ($q) => $q->orderByDesc('version_number'),
@@ -201,6 +215,8 @@ class ContributorKnowledgeController extends Controller
             'tags' => 'nullable|array|max:10',
             'tags.*' => 'string|max:60',
             'pdf_file' => 'nullable|file',
+            'statement_letter' => 'nullable|file',
+            'surat_pernyataan' => 'nullable|file',
             'thumbnail' => 'nullable|image|mimes:jpg,jpeg,png,webp',
         ]);
 
@@ -224,6 +240,16 @@ class ContributorKnowledgeController extends Controller
             $updated->load('attachments');
         }
 
+        $statementFile = $request->file('statement_letter') ?: $request->file('surat_pernyataan');
+        if ($statementFile) {
+            $this->attachmentService->validateAndStoreStatementLetter(
+                $statementFile,
+                $updated,
+                $request->user()
+            );
+            $updated->load('statementLetter');
+        }
+
         return response()->json([
             'message' => 'Perubahan pengetahuan berhasil disimpan.',
             'data' => $updated,
@@ -232,7 +258,7 @@ class ContributorKnowledgeController extends Controller
 
     public function destroy(Request $request, string $id): JsonResponse
     {
-        $knowledge = KmsKnowledge::query()->with('attachments')->find($id);
+        $knowledge = KmsKnowledge::query()->with('allAttachments')->find($id);
         if (!$knowledge) {
             return response()->json(['message' => 'Pengetahuan tidak ditemukan.'], 404);
         }
@@ -247,7 +273,7 @@ class ContributorKnowledgeController extends Controller
             ], 409);
         }
 
-        foreach ($knowledge->attachments as $att) {
+        foreach ($knowledge->allAttachments as $att) {
             $this->attachmentService->deleteAttachment($att);
         }
 
@@ -285,6 +311,43 @@ class ContributorKnowledgeController extends Controller
 
         return response()->json([
             'message' => 'Lampiran PDF berhasil diunggah.',
+            'data' => $attachment,
+        ], 201);
+    }
+
+    public function uploadStatementLetter(Request $request, string $id): JsonResponse
+    {
+        $knowledge = KmsKnowledge::query()->find($id);
+        if (!$knowledge) {
+            return response()->json(['message' => 'Pengetahuan tidak ditemukan.'], 404);
+        }
+
+        if (!Gate::forUser($request->user())->allows('update', $knowledge)) {
+            return response()->json(['message' => 'Anda tidak berhak mengunggah Surat Pernyataan untuk pengetahuan ini.'], 403);
+        }
+
+        if (!in_array($knowledge->status, [KmsKnowledge::STATUS_DRAFT, KmsKnowledge::STATUS_REVISION_REQUESTED], true)) {
+            return response()->json(['message' => 'Surat Pernyataan hanya dapat diunggah pada status draft atau revision_requested.'], 409);
+        }
+
+        $request->validate([
+            'file' => 'required_without_all:statement_letter,surat_pernyataan|file',
+            'statement_letter' => 'required_without_all:file,surat_pernyataan|file',
+            'surat_pernyataan' => 'required_without_all:file,statement_letter|file',
+        ], [
+            'file.required_without_all' => 'Berkas Surat Pernyataan (PDF) wajib diunggah.',
+        ]);
+
+        $uploadedFile = $request->file('file') ?: $request->file('statement_letter') ?: $request->file('surat_pernyataan');
+
+        $attachment = $this->attachmentService->validateAndStoreStatementLetter(
+            $uploadedFile,
+            $knowledge,
+            $request->user()
+        );
+
+        return response()->json([
+            'message' => 'Surat Pernyataan berhasil diunggah.',
             'data' => $attachment,
         ], 201);
     }
@@ -327,7 +390,18 @@ class ContributorKnowledgeController extends Controller
 
         $validated = $request->validate([
             'contributor_notes' => 'nullable|string|max:2000',
+            'statement_letter' => 'nullable|file',
+            'surat_pernyataan' => 'nullable|file',
         ]);
+
+        $statementFile = $request->file('statement_letter') ?: $request->file('surat_pernyataan');
+        if ($statementFile && $knowledge->status === KmsKnowledge::STATUS_DRAFT) {
+            $this->attachmentService->validateAndStoreStatementLetter(
+                $statementFile,
+                $knowledge,
+                $request->user()
+            );
+        }
 
         $submission = $this->workflow->submit($knowledge, $request->user(), $validated['contributor_notes'] ?? null);
 
@@ -351,10 +425,21 @@ class ContributorKnowledgeController extends Controller
         $validated = $request->validate([
             'revision_summary' => 'required|string|min:10|max:2000',
             'contributor_notes' => 'nullable|string|max:2000',
+            'statement_letter' => 'nullable|file',
+            'surat_pernyataan' => 'nullable|file',
         ], [
             'revision_summary.required' => 'Ringkasan perbaikan revisi wajib diisi.',
             'revision_summary.min' => 'Ringkasan perbaikan revisi minimal 10 karakter.',
         ]);
+
+        $statementFile = $request->file('statement_letter') ?: $request->file('surat_pernyataan');
+        if ($statementFile && $knowledge->status === KmsKnowledge::STATUS_REVISION_REQUESTED) {
+            $this->attachmentService->validateAndStoreStatementLetter(
+                $statementFile,
+                $knowledge,
+                $request->user()
+            );
+        }
 
         $submission = $this->workflow->resubmit(
             $knowledge,

@@ -14,6 +14,9 @@ class KmsAttachment extends Model
 {
     use HasUuids;
 
+    public const TYPE_MATERIAL = 'material';
+    public const TYPE_STATEMENT_LETTER = 'statement_letter';
+
     protected $table = 'kms_attachments';
     protected $primaryKey = 'attachment_id';
     protected $keyType = 'string';
@@ -21,6 +24,7 @@ class KmsAttachment extends Model
 
     protected $fillable = [
         'knowledge_id',
+        'attachment_type',
         'uploaded_by',
         'disk',
         'file_path',
@@ -31,6 +35,10 @@ class KmsAttachment extends Model
         'sha256_checksum',
         'revision_number',
         'is_primary',
+    ];
+
+    protected $attributes = [
+        'attachment_type' => self::TYPE_MATERIAL,
     ];
 
     protected $casts = [

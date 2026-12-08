@@ -21,6 +21,18 @@ class KmsAttachmentPolicy
             return false;
         }
 
+        if ($attachment->attachment_type === KmsAttachment::TYPE_STATEMENT_LETTER) {
+            if (!$user || $user->status !== 'aktif') {
+                return false;
+            }
+
+            if (in_array('admin_bkpsdm', $user->roles_list, true)) {
+                return true;
+            }
+
+            return (string) $knowledge->contributor_id === (string) $user->pengguna_id;
+        }
+
         return $this->knowledgePolicy->view($user, $knowledge);
     }
 }

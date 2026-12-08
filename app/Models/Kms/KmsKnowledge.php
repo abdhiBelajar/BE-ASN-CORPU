@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 /**
@@ -155,7 +156,28 @@ class KmsKnowledge extends Model
 
     public function attachments(): HasMany
     {
+        return $this->hasMany(KmsAttachment::class, 'knowledge_id', 'knowledge_id')
+            ->where('attachment_type', KmsAttachment::TYPE_MATERIAL);
+    }
+
+    public function allAttachments(): HasMany
+    {
         return $this->hasMany(KmsAttachment::class, 'knowledge_id', 'knowledge_id');
+    }
+
+    public function statementLetters(): HasMany
+    {
+        return $this->hasMany(KmsAttachment::class, 'knowledge_id', 'knowledge_id')
+            ->where('attachment_type', KmsAttachment::TYPE_STATEMENT_LETTER)
+            ->orderByDesc('created_at');
+    }
+
+    public function statementLetter(): HasOne
+    {
+        return $this->hasOne(KmsAttachment::class, 'knowledge_id', 'knowledge_id')
+            ->where('attachment_type', KmsAttachment::TYPE_STATEMENT_LETTER)
+            ->orderByDesc('revision_number')
+            ->orderByDesc('created_at');
     }
 
     public function submissions(): HasMany

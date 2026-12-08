@@ -25,6 +25,7 @@ class AdminSubmissionController extends Controller
             ->with([
                 'knowledge.category:category_id,name,slug',
                 'knowledge.contributor:pengguna_id,nama_lengkap,unit_kerja',
+                'knowledge.statementLetter',
                 'submitter:pengguna_id,nama_lengkap,unit_kerja',
                 'reviews.reviewer:pengguna_id,nama_lengkap',
             ]);
@@ -77,6 +78,8 @@ class AdminSubmissionController extends Controller
                 'knowledge.category',
                 'knowledge.tags',
                 'knowledge.attachments',
+                'knowledge.statementLetter',
+                'knowledge.statementLetters',
                 'knowledge.contributor:pengguna_id,nama_lengkap,nip,jabatan,unit_kerja',
                 'knowledge.revisions' => fn ($q) => $q->with('creator:pengguna_id,nama_lengkap')->orderByDesc('version_number'),
                 'knowledge.activityLogs' => fn ($q) => $q->with('actor:pengguna_id,nama_lengkap')->orderByDesc('created_at'),

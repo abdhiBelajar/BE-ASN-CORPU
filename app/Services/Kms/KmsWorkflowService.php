@@ -110,7 +110,7 @@ class KmsWorkflowService
                 newValues: ['title' => $knowledge->title, 'content_type' => $knowledge->content_type]
             );
 
-            return $knowledge->fresh(['category', 'tags', 'attachments', 'contributor']);
+            return $knowledge->fresh(['category', 'tags', 'attachments', 'statementLetter', 'contributor']);
         });
     }
 
@@ -167,7 +167,7 @@ class KmsWorkflowService
                 newValues: $locked->only(['title', 'summary', 'category_id', 'content_type', 'visibility'])
             );
 
-            return $locked->fresh(['category', 'tags', 'attachments', 'contributor']);
+            return $locked->fresh(['category', 'tags', 'attachments', 'statementLetter', 'contributor']);
         });
     }
 
@@ -755,6 +755,13 @@ class KmsWorkflowService
             throw new KmsWorkflowException('Judul dan deskripsi pengetahuan wajib dilengkapi sebelum diajukan.', 422);
         }
 
+        if (!$knowledge->statementLetters()->exists()) {
+            throw new KmsWorkflowException(
+                'Surat Pernyataan keabsahan materi (PDF) wajib diunggah sebelum mengajukan materi ke Admin BKPSDM.',
+                422
+            );
+        }
+
         if ($knowledge->content_type === KmsKnowledge::TYPE_PDF) {
             if ($knowledge->attachments()->count() === 0) {
                 throw new KmsWorkflowException('Konten bertipe PDF wajib memiliki minimal satu lampiran berkas PDF.', 422);
@@ -776,7 +783,7 @@ class KmsWorkflowService
 
     protected function createRevisionSnapshot(KmsKnowledge $knowledge, Pengguna $actor, ?string $summary): KmsRevision
     {
-        $knowledge->loadMissing(['tags', 'attachments']);
+        $knowledge->loadMissing(['tags', 'attachments', 'statementLetter']);
 
         return KmsRevision::updateOrCreate(
             [
@@ -798,6 +805,7 @@ class KmsWorkflowService
                     'source_reference' => $knowledge->source_reference,
                     'tags' => $knowledge->tags->pluck('name')->all(),
                     'attachment_ids' => $knowledge->attachments->pluck('attachment_id')->all(),
+                    'statement_letter_id' => $knowledge->statementLetter?->attachment_id,
                 ],
                 'revision_summary' => $summary,
                 'created_at' => now(),

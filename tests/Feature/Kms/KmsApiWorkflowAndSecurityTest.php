@@ -153,6 +153,7 @@ class KmsApiWorkflowAndSecurityTest extends TestCase
     {
         Storage::fake('private');
         $pdf = UploadedFile::fake()->createWithContent('sop-spbe.pdf', "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF");
+        $statementPdf = UploadedFile::fake()->createWithContent('surat-pernyataan.pdf', "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF");
 
         // 1. Draft creation
         $createRes = $this->post('/api/kms/contributor/knowledge', [
@@ -164,6 +165,7 @@ class KmsApiWorkflowAndSecurityTest extends TestCase
             'source_reference' => 'Perpres 95 Tahun 2018',
             'tags' => ['SPBE', 'Keamanan'],
             'pdf_file' => $pdf,
+            'statement_letter' => $statementPdf,
         ], array_merge($this->bearerHeaders($this->contributorAToken), ['Accept' => 'application/json']));
         $createRes->assertStatus(201);
         $knowledgeId = $createRes->json('data.knowledge_id');
@@ -321,15 +323,19 @@ class KmsApiWorkflowAndSecurityTest extends TestCase
 
     public function test_authorization_prevents_idor_self_review_and_public_leak_of_internal_asn(): void
     {
+        Storage::fake('private');
+        $statementPdf = UploadedFile::fake()->createWithContent('surat-internal.pdf', "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF");
+
         // Kontributor A membuat draft
-        $draftRes = $this->postJson('/api/kms/contributor/knowledge', [
+        $draftRes = $this->post('/api/kms/contributor/knowledge', [
             'title' => 'Pedoman Internal Penilaian Kinerja ASN',
             'summary' => 'Pedoman internal khusus ASN mengenai evaluasi kinerja tahunan.',
             'category_id' => $this->category->category_id,
             'content_type' => 'article',
             'visibility' => 'internal_asn',
             'content_body' => '<p>Isi pedoman internal kinerja pegawai negeri sipil kabupaten buleleng.</p>',
-        ], $this->bearerHeaders($this->contributorAToken))->assertStatus(201);
+            'statement_letter' => $statementPdf,
+        ], array_merge($this->bearerHeaders($this->contributorAToken), ['Accept' => 'application/json']))->assertStatus(201);
         $knowledgeId = $draftRes->json('data.knowledge_id');
         $slug = $draftRes->json('data.slug');
 
@@ -397,14 +403,18 @@ class KmsApiWorkflowAndSecurityTest extends TestCase
         $this->postJson('/api/kms/contributor/knowledge', $payload, $this->bearerHeaders($this->adminToken))->assertStatus(403);
 
         // Admin Komunitas membuat dan Admin BKPSDM mempublikasikan materi internal_asn -> Peserta biasa tetap boleh membaca
-        $created = $this->postJson('/api/kms/contributor/knowledge', [
+        Storage::fake('private');
+        $statementPdf = UploadedFile::fake()->createWithContent('surat-komunitas.pdf', "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF");
+
+        $created = $this->post('/api/kms/contributor/knowledge', [
             'title' => 'Panduan Internal ASN oleh Admin Komunitas',
             'summary' => 'Materi internal ASN yang diajukan resmi oleh Admin Komunitas.',
             'category_id' => $this->category->category_id,
             'content_type' => 'article',
             'visibility' => 'internal_asn',
             'content_body' => '<p>Konten internal ASN terverifikasi.</p>',
-        ], $this->bearerHeaders($this->contributorAToken))->assertStatus(201);
+            'statement_letter' => $statementPdf,
+        ], array_merge($this->bearerHeaders($this->contributorAToken), ['Accept' => 'application/json']))->assertStatus(201);
 
         $knowledgeId = $created->json('data.knowledge_id');
         $slug = $created->json('data.slug');
@@ -415,5 +425,108 @@ class KmsApiWorkflowAndSecurityTest extends TestCase
         ], $this->bearerHeaders($this->adminToken))->assertOk();
 
         $this->getJson("/api/kms/public/knowledge/{$slug}", $this->bearerHeaders($this->regularPesertaToken))->assertOk();
+    }
+
+    public function test_mandatory_statement_letter_rule_and_admin_bkpsdm_preview_authorization(): void
+    {
+        Storage::fake('private');
+
+        // 1. Draft boleh disimpan terlebih dahulu tanpa Surat Pernyataan
+        $draftRes = $this->postJson('/api/kms/contributor/knowledge', [
+            'title' => 'Panduan Tata Naskah Dinas Elektronik Buleleng',
+            'summary' => 'Panduan penerapan tata naskah dinas elektronik untuk seluruh perangkat daerah.',
+            'category_id' => $this->category->category_id,
+            'content_type' => 'article',
+            'visibility' => 'public',
+            'content_body' => '<p>Materi lengkap tata naskah dinas elektronik sesuai standar kearsipan nasional.</p>',
+        ], $this->bearerHeaders($this->contributorAToken))->assertStatus(201);
+
+        $knowledgeId = $draftRes->json('data.knowledge_id');
+        $slug = $draftRes->json('data.slug');
+
+        // 2. Pengajuan tanpa Surat Pernyataan wajib ditolak (422)
+        $this->postJson("/api/kms/contributor/knowledge/{$knowledgeId}/submit", [], $this->bearerHeaders($this->contributorAToken))
+            ->assertStatus(422)
+            ->assertJsonFragment([
+                'message' => 'Surat Pernyataan keabsahan materi (PDF) wajib diunggah sebelum mengajukan materi ke Admin BKPSDM.',
+            ]);
+
+        // 3. Berkas palsu bukan PDF ditolak
+        $spoofed = UploadedFile::fake()->createWithContent('surat-palsu.pdf', '<html>bukan pdf</html>');
+        $this->post("/api/kms/contributor/knowledge/{$knowledgeId}/statement-letter", [
+            'statement_letter' => $spoofed,
+        ], array_merge($this->bearerHeaders($this->contributorAToken), ['Accept' => 'application/json']))
+            ->assertStatus(422);
+
+        // 4. Unggah Surat Pernyataan PDF yang sah -> lalu ganti dengan berkas baru pada versi sama
+        $statement1 = UploadedFile::fake()->createWithContent('surat-pernyataan-v1.pdf', "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF");
+        $this->post("/api/kms/contributor/knowledge/{$knowledgeId}/statement-letter", [
+            'statement_letter' => $statement1,
+        ], array_merge($this->bearerHeaders($this->contributorAToken), ['Accept' => 'application/json']))
+            ->assertStatus(201)
+            ->assertJsonPath('data.attachment_type', KmsAttachment::TYPE_STATEMENT_LETTER);
+
+        $statement2 = UploadedFile::fake()->createWithContent('surat-pernyataan-final.pdf', "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF");
+        $upload2Res = $this->post("/api/kms/contributor/knowledge/{$knowledgeId}/statement-letter", [
+            'statement_letter' => $statement2,
+        ], array_merge($this->bearerHeaders($this->contributorAToken), ['Accept' => 'application/json']))
+            ->assertStatus(201);
+
+        $statementLetterId = $upload2Res->json('data.attachment_id');
+        $this->assertSame(
+            1,
+            KmsAttachment::where('knowledge_id', $knowledgeId)
+                ->where('attachment_type', KmsAttachment::TYPE_STATEMENT_LETTER)
+                ->count()
+        );
+
+        // 5. Submit sekarang berhasil
+        $submitRes = $this->postJson("/api/kms/contributor/knowledge/{$knowledgeId}/submit", [
+            'contributor_notes' => 'Surat pernyataan telah dilampirkan.',
+        ], $this->bearerHeaders($this->contributorAToken))->assertOk();
+        $submissionId = $submitRes->json('data.submission_id');
+
+        // 6. Admin BKPSDM melihat Surat Pernyataan pada antrean & detail pengajuan
+        $this->getJson('/api/kms/admin/submissions', $this->bearerHeaders($this->adminToken))
+            ->assertOk()
+            ->assertJsonPath('data.0.knowledge.statement_letter.attachment_id', $statementLetterId);
+
+        $this->getJson("/api/kms/admin/submissions/{$submissionId}", $this->bearerHeaders($this->adminToken))
+            ->assertOk()
+            ->assertJsonPath('data.knowledge.statement_letter.attachment_id', $statementLetterId)
+            ->assertJsonPath('data.knowledge.statement_letter.original_name', 'surat-pernyataan-final.pdf');
+
+        // 7. Admin BKPSDM dapat mempratinjau Surat Pernyataan via header Bearer maupun query token iframe
+        $previewRes = $this->get("/api/kms/attachments/{$statementLetterId}/preview", $this->bearerHeaders($this->adminToken));
+        $previewRes->assertOk();
+        $this->assertStringContainsString('inline;', (string) $previewRes->headers->get('Content-Disposition'));
+        $this->assertStringContainsString('nosniff', (string) $previewRes->headers->get('X-Content-Type-Options'));
+
+        $this->get("/api/kms/attachments/{$statementLetterId}/preview?token=" . urlencode($this->adminToken), $this->bearerHeaders(null))
+            ->assertOk();
+
+        // Kontributor pemilik juga dapat mempratinjau suratnya sendiri
+        $this->get("/api/kms/attachments/{$statementLetterId}/preview", $this->bearerHeaders($this->contributorAToken))
+            ->assertOk();
+
+        // 8. Setelah dipublikasikan sebagai public, Surat Pernyataan tetap privat dan tidak bocor ke publik/peserta/kontributor lain
+        $this->postJson("/api/kms/admin/submissions/{$submissionId}/approve", [
+            'publish_now' => true,
+        ], $this->bearerHeaders($this->adminToken))->assertOk();
+
+        $publicDetail = $this->getJson("/api/kms/public/knowledge/{$slug}", $this->bearerHeaders(null))->assertOk();
+        $this->assertCount(0, $publicDetail->json('data.attachments'));
+        $this->assertArrayNotHasKey('statement_letter', $publicDetail->json('data'));
+
+        $this->getJson("/api/kms/attachments/{$statementLetterId}/preview", $this->bearerHeaders(null))->assertStatus(401);
+        $this->getJson("/api/kms/attachments/{$statementLetterId}/preview", $this->bearerHeaders($this->regularPesertaToken))->assertStatus(403);
+        $this->getJson("/api/kms/attachments/{$statementLetterId}/preview", $this->bearerHeaders($this->contributorBToken))->assertStatus(403);
+
+        // Unduhan Surat Pernyataan oleh Admin BKPSDM tidak menambah downloads_count materi publik
+        $this->get("/api/kms/attachments/{$statementLetterId}/download", $this->bearerHeaders($this->adminToken))->assertOk();
+        $this->assertDatabaseHas('kms_knowledge', [
+            'knowledge_id' => $knowledgeId,
+            'downloads_count' => 0,
+        ]);
     }
 }

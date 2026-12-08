@@ -29,8 +29,8 @@ class KmsInitialSeeder extends Seeder
                 'sort_order' => 1,
                 'checklist_items' => [
                     'Tujuan utama KMS adalah mendokumentasikan, memvalidasi, dan membagikan pengetahuan kerja ASN lintas perangkat daerah.',
-                    'Kontributor masuk menggunakan akun LMS ASN CORPU, menyusun draft, melengkapi metadata, dan mengajukan ke Admin BKPSDM.',
-                    'Admin BKPSDM melakukan pemeriksaan administratif dan dapat menunjuk Reviewer / Subject Matter Expert (SME).',
+                    'Admin Komunitas masuk menggunakan akun LMS ASN CORPU, menyusun draft, melengkapi metadata, dan wajib melampirkan Surat Pernyataan keabsahan materi (PDF) sebelum mengajukan ke Admin BKPSDM.',
+                    'Admin BKPSDM melakukan pemeriksaan administratif termasuk pratinjau Surat Pernyataan dan dapat menunjuk Reviewer / Subject Matter Expert (SME).',
                     'Kontributor memperbaiki materi bila ada catatan revisi sebelum persetujuan final dan publikasi oleh Admin BKPSDM.',
                 ],
                 'content_body' => <<<'MD'
@@ -38,13 +38,14 @@ class KmsInitialSeeder extends Seeder
 Knowledge Management System (KMS) ASN CORPU Kabupaten Buleleng mengumpulkan praktik baik, standar operasional, kajian teknis, serta materi pembelajaran agar dapat dimanfaatkan kembali oleh seluruh ASN dan masyarakat sesuai tingkat visibilitasnya.
 
 ### 2. Alur Kontribusi dan Pengajuan
-1. Masuk ke portal menggunakan akun LMS ASN CORPU yang aktif.
+1. Masuk ke portal menggunakan akun LMS ASN CORPU yang memiliki peran Admin Komunitas.
 2. Buat pengetahuan baru dalam status draft melalui menu Kontribusi Pengetahuan.
 3. Lengkapi judul, deskripsi, kategori, tag, sumber referensi, serta materi utama (dokumen PDF, video YouTube, artikel, atau tautan eksternal).
-4. Periksa pratinjau sebelum mengajukan pengajuan ke Admin BKPSDM.
+4. Wajib unggah Surat Pernyataan keabsahan materi dalam format PDF (.pdf) sebelum mengirimkan pengajuan.
+5. Periksa pratinjau sebelum mengajukan pengajuan ke Admin BKPSDM.
 
 ### 3. Mekanisme Review dan Approval
-Admin BKPSDM memeriksa kelengkapan administratif pengajuan dan dapat menugaskan Reviewer / Subject Matter Expert (SME) untuk menilai validitas substansi. Setiap revisi, persetujuan, penolakan, dan publikasi tercatat dalam riwayat versi dan log audit.
+Admin BKPSDM memeriksa kelengkapan administratif termasuk Surat Pernyataan yang dilampirkan, dan dapat menugaskan Reviewer / Subject Matter Expert (SME) untuk menilai validitas substansi. Setiap revisi, persetujuan, penolakan, dan publikasi tercatat dalam riwayat versi dan log audit.
 
 ### 4. Standar Publikasi
 Konten yang disetujui Admin BKPSDM dipublikasikan ke Repository KMS dengan pilihan visibilitas Publik (terbuka bagi umum) atau Internal ASN (khusus pengguna LMS yang login).

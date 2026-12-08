@@ -36,39 +36,8 @@ class KmsAttachmentService
         }
 
         $maxSizeKb = (int) $this->guidelines->getSetting('pdf_max_size_kb', 10240);
-        $fileSizeBytes = (int) $file->getSize();
-        if ($fileSizeBytes <= 0 || $fileSizeBytes > ($maxSizeKb * 1024)) {
-            $maxMb = round($maxSizeKb / 1024, 1);
-            throw new KmsWorkflowException("Ukuran file PDF tidak boleh melebihi {$maxMb} MB ({$maxSizeKb} KB).", 422);
-        }
+        ['size_bytes' => $fileSizeBytes, 'checksum' => $checksum] = $this->assertValidPdfFile($file, $maxSizeKb, 'Lampiran PDF');
 
-        $extension = strtolower($file->getClientOriginalExtension());
-        $allowedExtensions = $this->guidelines->getSetting('pdf_allowed_extensions', ['pdf']);
-        if (!in_array($extension, $allowedExtensions, true)) {
-            throw new KmsWorkflowException('Format lampiran yang diizinkan hanya PDF (.pdf).', 422);
-        }
-
-        $realPath = $file->getRealPath();
-        if (!$realPath || !is_readable($realPath)) {
-            throw new KmsWorkflowException('Berkas unggahan tidak dapat dibaca.', 422);
-        }
-
-        // Validasi magic bytes PDF untuk menolak file palsu yang hanya diubah ekstensinya.
-        $handle = @fopen($realPath, 'rb');
-        $header = $handle ? fread($handle, 5) : '';
-        if ($handle) {
-            fclose($handle);
-        }
-        if ($header !== '%PDF-') {
-            throw new KmsWorkflowException('Berkas bukan dokumen PDF yang valid (header PDF tidak ditemukan).', 422);
-        }
-
-        $mimeType = strtolower((string) ($file->getMimeType() ?: $file->getClientMimeType()));
-        if (!in_array($mimeType, ['application/pdf', 'application/x-pdf', 'application/acrobat'], true)) {
-            throw new KmsWorkflowException('Tipe MIME berkas bukan PDF yang sah.', 422);
-        }
-
-        $checksum = hash_file('sha256', $realPath);
         $directory = 'kms/attachments/' . now()->format('Y/m');
         $storedName = Str::uuid() . '.pdf';
         $relativePath = $file->storeAs($directory, $storedName, 'private');
@@ -79,6 +48,7 @@ class KmsAttachmentService
 
         return KmsAttachment::create([
             'knowledge_id' => $knowledge->knowledge_id,
+            'attachment_type' => KmsAttachment::TYPE_MATERIAL,
             'uploaded_by' => $uploader->pengguna_id,
             'disk' => 'private',
             'file_path' => $relativePath,
@@ -90,6 +60,91 @@ class KmsAttachmentService
             'revision_number' => $knowledge->current_version,
             'is_primary' => $isPrimary,
         ]);
+    }
+
+    public function validateAndStoreStatementLetter(
+        UploadedFile $file,
+        KmsKnowledge $knowledge,
+        Pengguna $uploader
+    ): KmsAttachment {
+        $maxSizeKb = (int) $this->guidelines->getSetting('statement_letter_max_size_kb', 5120);
+        ['size_bytes' => $fileSizeBytes, 'checksum' => $checksum] = $this->assertValidPdfFile($file, $maxSizeKb, 'Surat Pernyataan');
+
+        $directory = 'kms/statement-letters/' . now()->format('Y/m');
+        $storedName = Str::uuid() . '.pdf';
+        $relativePath = $file->storeAs($directory, $storedName, 'private');
+
+        if (!$relativePath) {
+            throw new KmsWorkflowException('Gagal menyimpan Surat Pernyataan ke penyimpanan privat.', 500);
+        }
+
+        $previousCurrentVersionLetters = $knowledge->statementLetters()
+            ->where('revision_number', $knowledge->current_version)
+            ->get();
+
+        $attachment = KmsAttachment::create([
+            'knowledge_id' => $knowledge->knowledge_id,
+            'attachment_type' => KmsAttachment::TYPE_STATEMENT_LETTER,
+            'uploaded_by' => $uploader->pengguna_id,
+            'disk' => 'private',
+            'file_path' => $relativePath,
+            'original_name' => $this->sanitizeDownloadFilename($file->getClientOriginalName()),
+            'mime_type' => 'application/pdf',
+            'file_extension' => 'pdf',
+            'file_size_bytes' => $fileSizeBytes,
+            'sha256_checksum' => $checksum,
+            'revision_number' => $knowledge->current_version,
+            'is_primary' => false,
+        ]);
+
+        foreach ($previousCurrentVersionLetters as $oldLetter) {
+            $this->deleteAttachment($oldLetter);
+        }
+
+        return $attachment;
+    }
+
+    /**
+     * @return array{size_bytes: int, checksum: string}
+     */
+    protected function assertValidPdfFile(UploadedFile $file, int $maxSizeKb, string $documentLabel): array
+    {
+        $fileSizeBytes = (int) $file->getSize();
+        if ($fileSizeBytes <= 0 || $fileSizeBytes > ($maxSizeKb * 1024)) {
+            $maxMb = round($maxSizeKb / 1024, 1);
+            throw new KmsWorkflowException("Ukuran file {$documentLabel} tidak boleh melebihi {$maxMb} MB ({$maxSizeKb} KB).", 422);
+        }
+
+        $extension = strtolower($file->getClientOriginalExtension());
+        $allowedExtensions = $this->guidelines->getSetting('pdf_allowed_extensions', ['pdf']);
+        if (!in_array($extension, $allowedExtensions, true)) {
+            throw new KmsWorkflowException("Format {$documentLabel} yang diizinkan hanya PDF (.pdf).", 422);
+        }
+
+        $realPath = $file->getRealPath();
+        if (!$realPath || !is_readable($realPath)) {
+            throw new KmsWorkflowException("Berkas {$documentLabel} tidak dapat dibaca.", 422);
+        }
+
+        // Validasi magic bytes PDF untuk menolak file palsu yang hanya diubah ekstensinya.
+        $handle = @fopen($realPath, 'rb');
+        $header = $handle ? fread($handle, 5) : '';
+        if ($handle) {
+            fclose($handle);
+        }
+        if ($header !== '%PDF-') {
+            throw new KmsWorkflowException("Berkas {$documentLabel} bukan dokumen PDF yang valid (header PDF tidak ditemukan).", 422);
+        }
+
+        $mimeType = strtolower((string) ($file->getMimeType() ?: $file->getClientMimeType()));
+        if (!in_array($mimeType, ['application/pdf', 'application/x-pdf', 'application/acrobat'], true)) {
+            throw new KmsWorkflowException("Tipe MIME {$documentLabel} bukan PDF yang sah.", 422);
+        }
+
+        return [
+            'size_bytes' => $fileSizeBytes,
+            'checksum' => hash_file('sha256', $realPath),
+        ];
     }
 
     public function storeThumbnail(UploadedFile $file): string

@@ -57,7 +57,7 @@ class AttachmentStreamController extends Controller
         $absolutePath = Storage::disk($attachment->disk)->path($attachment->file_path);
         $safeFilename = $this->attachmentService->sanitizeDownloadFilename($attachment->original_name);
 
-        if ($asDownload && $attachment->knowledge_id) {
+        if ($asDownload && $attachment->knowledge_id && $attachment->attachment_type !== KmsAttachment::TYPE_STATEMENT_LETTER) {
             DB::table('kms_knowledge')
                 ->where('knowledge_id', $attachment->knowledge_id)
                 ->increment('downloads_count');

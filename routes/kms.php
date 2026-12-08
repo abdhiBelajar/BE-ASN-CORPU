@@ -38,6 +38,7 @@ Route::middleware(['auth:sanctum', 'account_active'])->group(function () {
         Route::put('/knowledge/{id}', [ContributorKnowledgeController::class, 'update']);
         Route::delete('/knowledge/{id}', [ContributorKnowledgeController::class, 'destroy']);
         Route::post('/knowledge/{id}/attachments', [ContributorKnowledgeController::class, 'uploadAttachment'])->middleware('throttle:20,1');
+        Route::post('/knowledge/{id}/statement-letter', [ContributorKnowledgeController::class, 'uploadStatementLetter'])->middleware('throttle:20,1');
         Route::delete('/attachments/{attachmentId}', [ContributorKnowledgeController::class, 'deleteAttachment']);
         Route::post('/knowledge/{id}/submit', [ContributorKnowledgeController::class, 'submit'])->middleware('throttle:20,1');
         Route::post('/knowledge/{id}/resubmit', [ContributorKnowledgeController::class, 'resubmit'])->middleware('throttle:20,1');
