@@ -224,6 +224,18 @@ class KmsApiWorkflowAndSecurityTest extends TestCase
         $submission2Id = $resubmitRes->json('data.submission_id');
         $this->assertNotSame($submission1Id, $submission2Id);
 
+        // Antrean Admin BKPSDM hanya menampilkan siklus terbaru per pengetahuan (tidak dobel), sedangkan detail memuat seluruh siklus
+        $this->getJson('/api/kms/admin/submissions', $this->bearerHeaders($this->adminToken))
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.submission_id', $submission2Id)
+            ->assertJsonPath('data.0.submission_cycle', 2);
+
+        $this->getJson("/api/kms/admin/submissions/{$submission2Id}", $this->bearerHeaders($this->adminToken))
+            ->assertOk()
+            ->assertJsonCount(2, 'data.knowledge.submissions');
+
         // 6. Admin approves (resubmitted -> approved) then publishes (approved -> published)
         $this->postJson("/api/kms/admin/submissions/{$submission2Id}/approve", [
             'admin_notes' => 'Revisi lengkap dan disetujui.',
@@ -528,5 +540,40 @@ class KmsApiWorkflowAndSecurityTest extends TestCase
             'knowledge_id' => $knowledgeId,
             'downloads_count' => 0,
         ]);
+    }
+
+    public function test_contributor_can_upload_and_remove_knowledge_thumbnail(): void
+    {
+        Storage::fake('public');
+
+        $thumb = UploadedFile::fake()->image('cover.png', 800, 450);
+
+        $createRes = $this->post('/api/kms/contributor/knowledge', [
+            'title' => 'Panduan Pembuatan Thumbnail Pengetahuan',
+            'summary' => 'Deskripsi lengkap mengenai upload thumbnail dan konversi WebP di KMS.',
+            'category_id' => $this->category->category_id,
+            'content_type' => 'article',
+            'content_body' => '<p>Materi artikel dengan thumbnail kustom.</p>',
+            'thumbnail' => $thumb,
+        ], array_merge($this->bearerHeaders($this->contributorAToken), ['Accept' => 'application/json']));
+
+        $createRes->assertStatus(201);
+        $knowledgeId = $createRes->json('data.knowledge_id');
+        $thumbPath = $createRes->json('data.thumbnail_path');
+        $thumbUrl = $createRes->json('data.thumbnail_url');
+
+        $this->assertNotEmpty($thumbPath);
+        $this->assertStringStartsWith('kms_thumbnails/', (string) $thumbPath);
+        $this->assertStringContainsString('/storage/kms_thumbnails/', (string) $thumbUrl);
+        Storage::disk('public')->assertExists($thumbPath);
+
+        $removeRes = $this->post('/api/kms/contributor/knowledge/' . $knowledgeId, [
+            'remove_thumbnail' => '1',
+        ], array_merge($this->bearerHeaders($this->contributorAToken), ['Accept' => 'application/json']));
+
+        $removeRes->assertOk();
+        $this->assertNull($removeRes->json('data.thumbnail_path'));
+        $this->assertNull($removeRes->json('data.thumbnail_url'));
+        Storage::disk('public')->assertMissing($thumbPath);
     }
 }

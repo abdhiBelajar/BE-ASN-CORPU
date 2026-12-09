@@ -147,7 +147,7 @@ class KmsWorkflowService
                 'source_reference' => array_key_exists('source_reference', $data)
                     ? (is_null($data['source_reference']) ? null : trim((string) $data['source_reference']))
                     : $locked->source_reference,
-                'thumbnail_path' => $data['thumbnail_path'] ?? $locked->thumbnail_path,
+                'thumbnail_path' => array_key_exists('thumbnail_path', $data) ? $data['thumbnail_path'] : $locked->thumbnail_path,
                 'visibility' => $data['visibility'] ?? $locked->visibility,
             ]);
 

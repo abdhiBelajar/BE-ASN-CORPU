@@ -218,6 +218,7 @@ class ContributorKnowledgeController extends Controller
             'statement_letter' => 'nullable|file',
             'surat_pernyataan' => 'nullable|file',
             'thumbnail' => 'nullable|image|mimes:jpg,jpeg,png,webp',
+            'remove_thumbnail' => 'nullable|boolean',
         ]);
 
         if ($request->hasFile('thumbnail')) {
@@ -226,6 +227,11 @@ class ContributorKnowledgeController extends Controller
             if ($oldThumb && Storage::disk('public')->exists($oldThumb)) {
                 Storage::disk('public')->delete($oldThumb);
             }
+        } elseif ($request->boolean('remove_thumbnail') && $knowledge->thumbnail_path) {
+            if (Storage::disk('public')->exists($knowledge->thumbnail_path)) {
+                Storage::disk('public')->delete($knowledge->thumbnail_path);
+            }
+            $validated['thumbnail_path'] = null;
         }
 
         $updated = $this->workflow->updateEditable($knowledge, $request->user(), $validated);

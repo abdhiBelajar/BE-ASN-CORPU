@@ -22,6 +22,10 @@ class AdminSubmissionController extends Controller
     public function index(Request $request): JsonResponse
     {
         $query = KmsSubmission::query()
+            ->whereHas('knowledge')
+            ->whereRaw(
+                'kms_submissions.submission_cycle = (SELECT MAX(s2.submission_cycle) FROM kms_submissions s2 WHERE s2.knowledge_id = kms_submissions.knowledge_id)'
+            )
             ->with([
                 'knowledge.category:category_id,name,slug',
                 'knowledge.contributor:pengguna_id,nama_lengkap,unit_kerja',
@@ -82,6 +86,7 @@ class AdminSubmissionController extends Controller
                 'knowledge.statementLetters',
                 'knowledge.contributor:pengguna_id,nama_lengkap,nip,jabatan,unit_kerja',
                 'knowledge.revisions' => fn ($q) => $q->with('creator:pengguna_id,nama_lengkap')->orderByDesc('version_number'),
+                'knowledge.submissions' => fn ($q) => $q->with('reviews.reviewer:pengguna_id,nama_lengkap')->orderByDesc('submission_cycle'),
                 'knowledge.activityLogs' => fn ($q) => $q->with('actor:pengguna_id,nama_lengkap')->orderByDesc('created_at'),
                 'reviews.reviewer:pengguna_id,nama_lengkap,jabatan,unit_kerja',
                 'triager:pengguna_id,nama_lengkap',
