@@ -62,7 +62,25 @@ class LaporanController extends Controller
 
         $pendaftarans = $pendaftaranQuery->latest('pendaftaran_id')->get();
 
-        $items = $pendaftarans->map(function ($p) {
+        $completedPendaftaranIds = $pendaftarans
+            ->filter(fn($p) => in_array($p->status_pendaftaran, ['lulus', 'selesai'], true))
+            ->pluck('pendaftaran_id')
+            ->filter()
+            ->values();
+
+        $finalScoresByPendaftaran = $completedPendaftaranIds->isEmpty()
+            ? collect()
+            : \App\Models\RiwayatPostTest::whereIn('pendaftaran_id', $completedPendaftaranIds)
+                ->select('riwayat_post_test_id', 'pendaftaran_id', 'nilai', 'apakah_lulus', 'percobaan_ke', 'dikirim_pada')
+                ->orderByDesc('apakah_lulus')
+                ->orderByDesc('percobaan_ke')
+                ->orderByDesc('dikirim_pada')
+                ->orderByDesc('riwayat_post_test_id')
+                ->get()
+                ->unique('pendaftaran_id')
+                ->mapWithKeys(fn($r) => [$r->pendaftaran_id => (float) $r->nilai]);
+
+        $items = $pendaftarans->map(function ($p) use ($finalScoresByPendaftaran) {
             return [
                 'pendaftaran_id' => $p->pendaftaran_id,
                 'pengguna_id' => $p->pengguna_id,
@@ -82,6 +100,7 @@ class LaporanController extends Controller
                 'jenis_pelatihan' => $p->pembelajaran?->kategori ?? 'Pengembangan Kompetensi',
                 'progres' => (float) ($p->persentase_progres ?? 0),
                 'status_pendaftaran' => $p->status_pendaftaran,
+                'nilai_akhir' => $finalScoresByPendaftaran->get($p->pendaftaran_id),
                 'is_kpk' => (bool) ($p->pembelajaran ? $p->pembelajaran->isKpkCourse() : false),
                 'is_tte' => (bool) ($p->pembelajaran ? $p->pembelajaran->requiresTteCooldown() : false),
                 'is_perbendaharaan_blud' => (bool) ($p->pembelajaran ? $p->pembelajaran->isPerbendaharaanOrBludUmumCourse() : false),
@@ -145,6 +164,7 @@ class LaporanController extends Controller
                     'jenis_pelatihan' => '-',
                     'progres' => 0,
                     'status_pendaftaran' => 'Belum Mulai',
+                    'nilai_akhir' => null,
                     'is_kpk' => false,
                     'tanggal_daftar' => null,
                     'tanggal_selesai' => null,
@@ -235,6 +255,7 @@ class LaporanController extends Controller
                 'Jenis Pelatihan',
                 'Progres (%)',
                 'Status',
+                'Nilai Akhir',
                 'Tanggal Selesai',
                 'Nomor Sertifikat'
             ]);
@@ -251,6 +272,7 @@ class LaporanController extends Controller
                     $sanitize($row['jenis_pelatihan']),
                     $sanitize($row['progres']),
                     $sanitize($row['status_pendaftaran']),
+                    $sanitize($row['nilai_akhir'] !== null ? $row['nilai_akhir'] : '-'),
                     $sanitize($row['tanggal_selesai']),
                     $sanitize($row['sertifikat'] ? $row['sertifikat']['nomor_sertifikat'] : '-'),
                 ]);
