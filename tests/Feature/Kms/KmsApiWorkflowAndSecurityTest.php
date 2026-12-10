@@ -186,11 +186,6 @@ class KmsApiWorkflowAndSecurityTest extends TestCase
         $submitRes->assertOk()->assertJsonPath('data.status', 'submitted');
         $submission1Id = $submitRes->json('data.submission_id');
 
-        // Kontributor tidak bisa edit saat status submitted (409 Conflict)
-        $this->postJson("/api/kms/contributor/knowledge/{$knowledgeId}", [
-            'title' => 'Judul Diubah Paksa Saat Submitted',
-        ], $this->bearerHeaders($this->contributorAToken))->assertStatus(409);
-
         // 3. Admin assigns Reviewer SME (submitted -> under_review)
         $assignRes = $this->postJson("/api/kms/admin/submissions/{$submission1Id}/assign-reviewer", [
             'reviewer_id' => $this->reviewerSme->pengguna_id,
@@ -575,5 +570,121 @@ class KmsApiWorkflowAndSecurityTest extends TestCase
         $this->assertNull($removeRes->json('data.thumbnail_path'));
         $this->assertNull($removeRes->json('data.thumbnail_url'));
         Storage::disk('public')->assertMissing($thumbPath);
+    }
+
+    public function test_admin_komunitas_can_edit_and_delete_own_submitted_knowledge_while_blocking_other_contributors(): void
+    {
+        Storage::fake('private');
+        $statementPdf = UploadedFile::fake()->createWithContent('surat-pernyataan.pdf', "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF");
+
+        $createRes = $this->post('/api/kms/contributor/knowledge', [
+            'title' => 'Pengetahuan Awal Admin Komunitas',
+            'summary' => 'Ringkasan pengetahuan yang akan diajukan lalu diedit dan dihapus pemiliknya.',
+            'category_id' => $this->category->category_id,
+            'content_type' => 'article',
+            'content_body' => '<p>Isi awal artikel pengetahuan resmi untuk Admin Komunitas Kabupaten Buleleng agar memenuhi panjang minimal.</p>',
+            'statement_letter' => $statementPdf,
+        ], array_merge($this->bearerHeaders($this->contributorAToken), ['Accept' => 'application/json']))
+            ->assertStatus(201);
+
+        $knowledgeId = $createRes->json('data.knowledge_id');
+
+        $this->postJson("/api/kms/contributor/knowledge/{$knowledgeId}/submit", [], $this->bearerHeaders($this->contributorAToken))
+            ->assertOk()
+            ->assertJsonPath('data.status', 'submitted');
+
+        // Pemilik edit saat submitted -> status kembali ke draft dan wajib diajukan ulang
+        $editSubmittedRes = $this->postJson("/api/kms/contributor/knowledge/{$knowledgeId}", [
+            'title' => 'Pengetahuan Sudah Diedit Saat Submitted',
+        ], $this->bearerHeaders($this->contributorAToken))
+            ->assertOk()
+            ->assertJsonPath('data.title', 'Pengetahuan Sudah Diedit Saat Submitted')
+            ->assertJsonPath('data.status', 'draft')
+            ->assertJsonPath('requires_resubmission', true);
+
+        // Saat kembali ke draft, antrean Admin BKPSDM tidak menampilkan pengajuan yang belum diajukan ulang
+        $this->getJson('/api/kms/admin/submissions', $this->bearerHeaders($this->adminToken))
+            ->assertOk()
+            ->assertJsonPath('meta.total', 0);
+
+        // Pemilik mengajukan ulang -> masuk kembali ke antrean Admin BKPSDM sebagai resubmitted siklus #2
+        $resubmit1 = $this->postJson("/api/kms/contributor/knowledge/{$knowledgeId}/resubmit", [
+            'revision_summary' => 'Memperbarui judul pengetahuan sebelum divalidasi oleh Admin BKPSDM.',
+        ], $this->bearerHeaders($this->contributorAToken))
+            ->assertOk()
+            ->assertJsonPath('data.status', 'resubmitted')
+            ->assertJsonPath('data.submission_cycle', 2)
+            ->assertJsonPath('data.revision_number', 2);
+
+        $submission2Id = $resubmit1->json('data.submission_id');
+        $this->getJson('/api/kms/admin/submissions', $this->bearerHeaders($this->adminToken))
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1);
+
+        // Admin BKPSDM menyetujui & mempublikasikan -> tampil di repository publik
+        $this->postJson("/api/kms/admin/submissions/{$submission2Id}/approve", [
+            'publish_now' => true,
+        ], $this->bearerHeaders($this->adminToken))
+            ->assertOk()
+            ->assertJsonPath('data.status', 'published');
+
+        $slugV2 = $editSubmittedRes->json('data.slug');
+        $this->getJson("/api/kms/public/knowledge/{$slugV2}", $this->bearerHeaders(null))
+            ->assertOk()
+            ->assertJsonPath('data.current_version', 2);
+
+        // Pemilik mengedit saat status published -> langsung turun ke draft dan tidak lagi tayang di publik
+        $editPublishedRes = $this->postJson("/api/kms/contributor/knowledge/{$knowledgeId}", [
+            'title' => 'Pengetahuan Sudah Diedit Saat Published',
+        ], $this->bearerHeaders($this->contributorAToken))
+            ->assertOk()
+            ->assertJsonPath('data.status', 'draft')
+            ->assertJsonPath('requires_resubmission', true);
+
+        $slugV3 = $editPublishedRes->json('data.slug');
+        $this->getJson("/api/kms/public/knowledge/{$slugV2}", $this->bearerHeaders(null))->assertStatus(404);
+        $this->getJson("/api/kms/public/knowledge/{$slugV3}", $this->bearerHeaders(null))->assertStatus(404);
+
+        // Pemilik wajib mengajukan ulang dan Admin BKPSDM memvalidasi kembali sebelum tayang lagi
+        $resubmit2 = $this->postJson("/api/kms/contributor/knowledge/{$knowledgeId}/resubmit", [
+            'revision_summary' => 'Pembaruan judul dan isi artikel pasca publikasi untuk validasi ulang.',
+        ], $this->bearerHeaders($this->contributorAToken))
+            ->assertOk()
+            ->assertJsonPath('data.status', 'resubmitted')
+            ->assertJsonPath('data.submission_cycle', 3)
+            ->assertJsonPath('data.revision_number', 3);
+
+        $this->postJson('/api/kms/admin/submissions/' . $resubmit2->json('data.submission_id') . '/approve', [
+            'publish_now' => true,
+        ], $this->bearerHeaders($this->adminToken))
+            ->assertOk()
+            ->assertJsonPath('data.status', 'published');
+
+        $this->getJson("/api/kms/public/knowledge/{$slugV3}", $this->bearerHeaders(null))
+            ->assertOk()
+            ->assertJsonPath('data.title', 'Pengetahuan Sudah Diedit Saat Published')
+            ->assertJsonPath('data.current_version', 3);
+
+        // Admin Komunitas lain tetap ditolak (403)
+        $this->postJson("/api/kms/contributor/knowledge/{$knowledgeId}", [
+            'title' => 'Upaya Edit Kontributor Lain',
+        ], $this->bearerHeaders($this->contributorBToken))->assertStatus(403);
+        $this->deleteJson("/api/kms/contributor/knowledge/{$knowledgeId}", [], $this->bearerHeaders($this->contributorBToken))
+            ->assertStatus(403);
+
+        // Pemilik boleh menghapus pengetahuan yang sudah diajukan
+        $this->deleteJson("/api/kms/contributor/knowledge/{$knowledgeId}", [], $this->bearerHeaders($this->contributorAToken))
+            ->assertOk();
+
+        $this->assertSoftDeleted('kms_knowledge', ['knowledge_id' => $knowledgeId]);
+        $this->assertDatabaseHas('kms_activity_logs', [
+            'knowledge_id' => $knowledgeId,
+            'action' => 'DELETED_BY_CONTRIBUTOR',
+        ]);
+
+        // Tidak lagi tampil di antrean Admin BKPSDM
+        $this->getJson('/api/kms/admin/submissions', $this->bearerHeaders($this->adminToken))
+            ->assertOk()
+            ->assertJsonPath('meta.total', 0);
     }
 }

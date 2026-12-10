@@ -28,17 +28,20 @@ class KmsWorkflowService
     public const ALLOWED_TRANSITIONS = [
         KmsKnowledge::STATUS_DRAFT => [
             KmsKnowledge::STATUS_SUBMITTED,
+            KmsKnowledge::STATUS_RESUBMITTED,
         ],
         KmsKnowledge::STATUS_SUBMITTED => [
             KmsKnowledge::STATUS_UNDER_REVIEW,
             KmsKnowledge::STATUS_REVISION_REQUESTED,
             KmsKnowledge::STATUS_APPROVED,
             KmsKnowledge::STATUS_REJECTED,
+            KmsKnowledge::STATUS_DRAFT,
         ],
         KmsKnowledge::STATUS_UNDER_REVIEW => [
             KmsKnowledge::STATUS_REVISION_REQUESTED,
             KmsKnowledge::STATUS_APPROVED,
             KmsKnowledge::STATUS_REJECTED,
+            KmsKnowledge::STATUS_DRAFT,
         ],
         KmsKnowledge::STATUS_REVISION_REQUESTED => [
             KmsKnowledge::STATUS_RESUBMITTED,
@@ -48,12 +51,15 @@ class KmsWorkflowService
             KmsKnowledge::STATUS_REVISION_REQUESTED,
             KmsKnowledge::STATUS_APPROVED,
             KmsKnowledge::STATUS_REJECTED,
+            KmsKnowledge::STATUS_DRAFT,
         ],
         KmsKnowledge::STATUS_APPROVED => [
             KmsKnowledge::STATUS_PUBLISHED,
+            KmsKnowledge::STATUS_DRAFT,
         ],
         KmsKnowledge::STATUS_PUBLISHED => [
             KmsKnowledge::STATUS_ARCHIVED,
+            KmsKnowledge::STATUS_DRAFT,
         ],
         KmsKnowledge::STATUS_ARCHIVED => [
             KmsKnowledge::STATUS_PUBLISHED,
@@ -114,16 +120,44 @@ class KmsWorkflowService
         });
     }
 
+    public function resetToDraftIfPostSubmission(KmsKnowledge $knowledge, Pengguna $contributor, string $reason): KmsKnowledge
+    {
+        return DB::transaction(function () use ($knowledge, $contributor, $reason) {
+            $locked = KmsKnowledge::query()->where('knowledge_id', $knowledge->knowledge_id)->lockForUpdate()->firstOrFail();
+
+            if (in_array($locked->status, [KmsKnowledge::STATUS_DRAFT, KmsKnowledge::STATUS_REVISION_REQUESTED], true)) {
+                return $locked;
+            }
+
+            $fromStatus = $locked->status;
+            $this->assertTransitionAllowed($fromStatus, KmsKnowledge::STATUS_DRAFT);
+
+            $locked->update($this->postSubmissionResetAttributes());
+            $this->cancelOpenReviews($locked);
+
+            $this->recordLog(
+                knowledge: $locked,
+                actor: $contributor,
+                actorRole: 'contributor',
+                action: 'REOPENED_FOR_REVALIDATION',
+                fromStatus: $fromStatus,
+                toStatus: KmsKnowledge::STATUS_DRAFT,
+                description: $reason
+            );
+
+            return $locked->fresh(['category', 'tags', 'attachments', 'statementLetter', 'contributor']);
+        });
+    }
+
     public function updateEditable(KmsKnowledge $knowledge, Pengguna $contributor, array $data): KmsKnowledge
     {
         return DB::transaction(function () use ($knowledge, $contributor, $data) {
             $locked = KmsKnowledge::query()->where('knowledge_id', $knowledge->knowledge_id)->lockForUpdate()->firstOrFail();
 
-            if (!in_array($locked->status, [KmsKnowledge::STATUS_DRAFT, KmsKnowledge::STATUS_REVISION_REQUESTED], true)) {
-                throw new KmsWorkflowException(
-                    "Konten berstatus '{$locked->status}' tidak dapat diubah. Hanya draft atau revision_requested yang dapat diedit.",
-                    409
-                );
+            $fromStatus = $locked->status;
+            $requiresRevalidation = !in_array($fromStatus, [KmsKnowledge::STATUS_DRAFT, KmsKnowledge::STATUS_REVISION_REQUESTED], true);
+            if ($requiresRevalidation) {
+                $this->assertTransitionAllowed($fromStatus, KmsKnowledge::STATUS_DRAFT);
             }
 
             $oldSnapshot = $locked->only(['title', 'summary', 'category_id', 'content_type', 'visibility']);
@@ -134,7 +168,7 @@ class KmsWorkflowService
                 ? $this->generateUniqueSlug($title, $locked->knowledge_id)
                 : $locked->slug;
 
-            $locked->update([
+            $attributes = [
                 'category_id' => $data['category_id'] ?? $locked->category_id,
                 'title' => $title,
                 'slug' => $slug,
@@ -149,20 +183,34 @@ class KmsWorkflowService
                     : $locked->source_reference,
                 'thumbnail_path' => array_key_exists('thumbnail_path', $data) ? $data['thumbnail_path'] : $locked->thumbnail_path,
                 'visibility' => $data['visibility'] ?? $locked->visibility,
-            ]);
+            ];
+
+            if ($requiresRevalidation) {
+                $attributes = array_merge($attributes, $this->postSubmissionResetAttributes());
+            }
+
+            $locked->update($attributes);
+
+            if ($requiresRevalidation) {
+                $this->cancelOpenReviews($locked);
+            }
 
             if (array_key_exists('tags', $data) && is_array($data['tags'])) {
                 $this->syncTags($locked, $data['tags']);
             }
+
+            $description = $requiresRevalidation
+                ? "Memperbarui konten \"{$locked->title}\" (dari {$fromStatus} ke draft) sehingga memerlukan pengajuan ulang dan validasi kembali oleh Admin BKPSDM."
+                : "Memperbarui konten \"{$locked->title}\" pada status {$locked->status}.";
 
             $this->recordLog(
                 knowledge: $locked,
                 actor: $contributor,
                 actorRole: 'contributor',
                 action: 'UPDATED_CONTENT',
-                fromStatus: $locked->status,
+                fromStatus: $fromStatus,
                 toStatus: $locked->status,
-                description: "Memperbarui konten \"{$locked->title}\" pada status {$locked->status}.",
+                description: $description,
                 oldValues: $oldSnapshot,
                 newValues: $locked->only(['title', 'summary', 'category_id', 'content_type', 'visibility'])
             );
@@ -176,25 +224,34 @@ class KmsWorkflowService
         return DB::transaction(function () use ($knowledge, $contributor, $notes) {
             $locked = KmsKnowledge::query()->where('knowledge_id', $knowledge->knowledge_id)->lockForUpdate()->firstOrFail();
 
-            $this->assertTransitionAllowed($locked->status, KmsKnowledge::STATUS_SUBMITTED);
-            $this->assertReadyForSubmission($locked);
-
             $fromStatus = $locked->status;
             $nextCycle = ((int) KmsSubmission::where('knowledge_id', $locked->knowledge_id)->max('submission_cycle')) + 1;
+            $isSubsequentCycle = $nextCycle > 1;
+            $targetStatus = $isSubsequentCycle ? KmsKnowledge::STATUS_RESUBMITTED : KmsKnowledge::STATUS_SUBMITTED;
+
+            $this->assertTransitionAllowed($fromStatus, $targetStatus);
+            $this->assertReadyForSubmission($locked);
+
+            $nextVersion = $isSubsequentCycle ? $locked->current_version + 1 : $locked->current_version;
 
             $locked->update([
-                'status' => KmsKnowledge::STATUS_SUBMITTED,
+                'status' => $targetStatus,
+                'current_version' => $nextVersion,
                 'rejection_reason' => null,
             ]);
 
-            $this->createRevisionSnapshot($locked, $contributor, 'Pengajuan awal');
+            $this->createRevisionSnapshot(
+                $locked,
+                $contributor,
+                $isSubsequentCycle ? 'Pengajuan ulang setelah perubahan konten' : 'Pengajuan awal'
+            );
 
             $submission = KmsSubmission::create([
                 'knowledge_id' => $locked->knowledge_id,
                 'submitted_by' => $contributor->pengguna_id,
                 'submission_cycle' => $nextCycle,
-                'revision_number' => $locked->current_version,
-                'status' => KmsKnowledge::STATUS_SUBMITTED,
+                'revision_number' => $nextVersion,
+                'status' => $targetStatus,
                 'contributor_notes' => $notes ? trim($notes) : null,
             ]);
 
@@ -202,10 +259,12 @@ class KmsWorkflowService
                 knowledge: $locked,
                 actor: $contributor,
                 actorRole: 'contributor',
-                action: 'SUBMITTED',
+                action: $isSubsequentCycle ? 'RESUBMITTED' : 'SUBMITTED',
                 fromStatus: $fromStatus,
-                toStatus: KmsKnowledge::STATUS_SUBMITTED,
-                description: "Mengajukan \"{$locked->title}\" (siklus #{$nextCycle}) ke Admin BKPSDM."
+                toStatus: $targetStatus,
+                description: $isSubsequentCycle
+                    ? "Mengirim ulang \"{$locked->title}\" (versi {$nextVersion}, siklus #{$nextCycle}) ke Admin BKPSDM."
+                    : "Mengajukan \"{$locked->title}\" (siklus #{$nextCycle}) ke Admin BKPSDM."
             );
 
             $this->notifications->notifyAdminsOnSubmission($locked->loadMissing('contributor'), $submission);
@@ -220,6 +279,12 @@ class KmsWorkflowService
             $locked = KmsKnowledge::query()->where('knowledge_id', $knowledge->knowledge_id)->lockForUpdate()->firstOrFail();
 
             $this->assertTransitionAllowed($locked->status, KmsKnowledge::STATUS_RESUBMITTED);
+            if (
+                $locked->status === KmsKnowledge::STATUS_DRAFT
+                && KmsSubmission::where('knowledge_id', $locked->knowledge_id)->doesntExist()
+            ) {
+                throw new KmsWorkflowException('Draft awal harus diajukan melalui submit pertama kali.', 422);
+            }
             $this->assertReadyForSubmission($locked);
 
             $fromStatus = $locked->status;
@@ -738,6 +803,28 @@ class KmsWorkflowService
         return $log;
     }
 
+    protected function postSubmissionResetAttributes(): array
+    {
+        return [
+            'status' => KmsKnowledge::STATUS_DRAFT,
+            'approved_by' => null,
+            'approved_at' => null,
+            'published_by' => null,
+            'published_at' => null,
+            'archived_by' => null,
+            'archived_at' => null,
+            'rejection_reason' => null,
+        ];
+    }
+
+    protected function cancelOpenReviews(KmsKnowledge $locked): void
+    {
+        KmsReview::query()
+            ->where('knowledge_id', $locked->knowledge_id)
+            ->whereIn('status', [KmsReview::STATUS_ASSIGNED, KmsReview::STATUS_IN_PROGRESS])
+            ->update(['status' => KmsReview::STATUS_CANCELLED]);
+    }
+
     protected function assertTransitionAllowed(string $fromStatus, string $toStatus): void
     {
         $allowed = self::ALLOWED_TRANSITIONS[$fromStatus] ?? [];
@@ -863,6 +950,39 @@ class KmsWorkflowService
             'youtube_video_id' => $youtubeId,
             'external_url' => $externalUrl,
         ];
+    }
+
+    public function deleteByContributor(KmsKnowledge $knowledge, Pengguna $contributor, KmsAttachmentService $attachmentService): void
+    {
+        DB::transaction(function () use ($knowledge, $contributor, $attachmentService) {
+            $locked = KmsKnowledge::query()
+                ->with('allAttachments')
+                ->where('knowledge_id', $knowledge->knowledge_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $fromStatus = $locked->status;
+
+            foreach ($locked->allAttachments as $att) {
+                $attachmentService->deleteAttachment($att);
+            }
+
+            if ($locked->thumbnail_path && \Illuminate\Support\Facades\Storage::disk('public')->exists($locked->thumbnail_path)) {
+                \Illuminate\Support\Facades\Storage::disk('public')->delete($locked->thumbnail_path);
+            }
+
+            $this->recordLog(
+                knowledge: $locked,
+                actor: $contributor,
+                actorRole: 'contributor',
+                action: 'DELETED_BY_CONTRIBUTOR',
+                fromStatus: $fromStatus,
+                toStatus: null,
+                description: "Menghapus pengetahuan \"{$locked->title}\" (status {$fromStatus}) oleh kontributor."
+            );
+
+            $locked->delete();
+        });
     }
 
     protected function syncTags(KmsKnowledge $knowledge, array $tagNames): void

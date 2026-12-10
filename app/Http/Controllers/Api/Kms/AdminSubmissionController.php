@@ -22,7 +22,7 @@ class AdminSubmissionController extends Controller
     public function index(Request $request): JsonResponse
     {
         $query = KmsSubmission::query()
-            ->whereHas('knowledge')
+            ->whereHas('knowledge', fn ($q) => $q->where('status', '!=', KmsKnowledge::STATUS_DRAFT))
             ->whereRaw(
                 'kms_submissions.submission_cycle = (SELECT MAX(s2.submission_cycle) FROM kms_submissions s2 WHERE s2.knowledge_id = kms_submissions.knowledge_id)'
             )

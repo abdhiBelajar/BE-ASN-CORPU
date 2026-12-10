@@ -56,7 +56,7 @@ class KmsKnowledgePolicy
         }
 
         if ($user->adalahAdminKomunitas() && (string) $knowledge->contributor_id === (string) $user->pengguna_id) {
-            return $knowledge->status === KmsKnowledge::STATUS_DRAFT;
+            return true;
         }
 
         return in_array('admin_bkpsdm', $user->roles_list, true);

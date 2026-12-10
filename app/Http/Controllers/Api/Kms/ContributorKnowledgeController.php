@@ -234,6 +234,11 @@ class ContributorKnowledgeController extends Controller
             $validated['thumbnail_path'] = null;
         }
 
+        $wasPostSubmission = !in_array($knowledge->status, [
+            KmsKnowledge::STATUS_DRAFT,
+            KmsKnowledge::STATUS_REVISION_REQUESTED,
+        ], true);
+
         $updated = $this->workflow->updateEditable($knowledge, $request->user(), $validated);
 
         if ($request->hasFile('pdf_file')) {
@@ -257,35 +262,28 @@ class ContributorKnowledgeController extends Controller
         }
 
         return response()->json([
-            'message' => 'Perubahan pengetahuan berhasil disimpan.',
+            'message' => $wasPostSubmission
+                ? 'Perubahan disimpan sebagai draft. Silakan ajukan ulang agar divalidasi kembali oleh Admin BKPSDM.'
+                : 'Perubahan pengetahuan berhasil disimpan.',
+            'requires_resubmission' => $wasPostSubmission,
             'data' => $updated,
         ]);
     }
 
     public function destroy(Request $request, string $id): JsonResponse
     {
-        $knowledge = KmsKnowledge::query()->with('allAttachments')->find($id);
+        $knowledge = KmsKnowledge::query()->find($id);
         if (!$knowledge) {
             return response()->json(['message' => 'Pengetahuan tidak ditemukan.'], 404);
         }
 
-        if (!Gate::forUser($request->user())->allows('update', $knowledge)) {
+        if (!Gate::forUser($request->user())->allows('delete', $knowledge)) {
             return response()->json(['message' => 'Anda tidak berhak menghapus pengetahuan ini.'], 403);
         }
 
-        if ($knowledge->status !== KmsKnowledge::STATUS_DRAFT) {
-            return response()->json([
-                'message' => 'Hanya pengetahuan berstatus draft yang dapat dihapus oleh kontributor.',
-            ], 409);
-        }
+        $this->workflow->deleteByContributor($knowledge, $request->user(), $this->attachmentService);
 
-        foreach ($knowledge->allAttachments as $att) {
-            $this->attachmentService->deleteAttachment($att);
-        }
-
-        $knowledge->delete();
-
-        return response()->json(['message' => 'Draft pengetahuan berhasil dihapus.']);
+        return response()->json(['message' => 'Pengetahuan berhasil dihapus.']);
     }
 
     public function uploadAttachment(Request $request, string $id): JsonResponse
@@ -299,14 +297,16 @@ class ContributorKnowledgeController extends Controller
             return response()->json(['message' => 'Anda tidak berhak mengunggah lampiran ke pengetahuan ini.'], 403);
         }
 
-        if (!in_array($knowledge->status, [KmsKnowledge::STATUS_DRAFT, KmsKnowledge::STATUS_REVISION_REQUESTED], true)) {
-            return response()->json(['message' => 'Lampiran hanya dapat diunggah pada status draft atau revision_requested.'], 409);
-        }
-
         $request->validate([
             'file' => 'required|file',
             'is_primary' => 'nullable|boolean',
         ]);
+
+        $knowledge = $this->workflow->resetToDraftIfPostSubmission(
+            $knowledge,
+            $request->user(),
+            "Mengunggah lampiran PDF baru pada \"{$knowledge->title}\", status dikembalikan ke draft untuk validasi ulang Admin BKPSDM."
+        );
 
         $attachment = $this->attachmentService->validateAndStorePdf(
             $request->file('file'),
@@ -332,10 +332,6 @@ class ContributorKnowledgeController extends Controller
             return response()->json(['message' => 'Anda tidak berhak mengunggah Surat Pernyataan untuk pengetahuan ini.'], 403);
         }
 
-        if (!in_array($knowledge->status, [KmsKnowledge::STATUS_DRAFT, KmsKnowledge::STATUS_REVISION_REQUESTED], true)) {
-            return response()->json(['message' => 'Surat Pernyataan hanya dapat diunggah pada status draft atau revision_requested.'], 409);
-        }
-
         $request->validate([
             'file' => 'required_without_all:statement_letter,surat_pernyataan|file',
             'statement_letter' => 'required_without_all:file,surat_pernyataan|file',
@@ -345,6 +341,12 @@ class ContributorKnowledgeController extends Controller
         ]);
 
         $uploadedFile = $request->file('file') ?: $request->file('statement_letter') ?: $request->file('surat_pernyataan');
+
+        $knowledge = $this->workflow->resetToDraftIfPostSubmission(
+            $knowledge,
+            $request->user(),
+            "Memperbarui Surat Pernyataan pada \"{$knowledge->title}\", status dikembalikan ke draft untuk validasi ulang Admin BKPSDM."
+        );
 
         $attachment = $this->attachmentService->validateAndStoreStatementLetter(
             $uploadedFile,
@@ -370,13 +372,15 @@ class ContributorKnowledgeController extends Controller
             return response()->json(['message' => 'Anda tidak berhak menghapus lampiran ini.'], 403);
         }
 
-        if (!in_array($knowledge->status, [KmsKnowledge::STATUS_DRAFT, KmsKnowledge::STATUS_REVISION_REQUESTED], true)) {
-            return response()->json(['message' => 'Lampiran hanya dapat dihapus pada status draft atau revision_requested.'], 409);
-        }
-
         if ($attachment->revision_number < $knowledge->current_version) {
             return response()->json(['message' => 'Lampiran dari versi pengajuan sebelumnya tidak boleh dihapus.'], 409);
         }
+
+        $this->workflow->resetToDraftIfPostSubmission(
+            $knowledge,
+            $request->user(),
+            "Menghapus lampiran pada \"{$knowledge->title}\", status dikembalikan ke draft untuk validasi ulang Admin BKPSDM."
+        );
 
         $this->attachmentService->deleteAttachment($attachment);
 
@@ -439,7 +443,7 @@ class ContributorKnowledgeController extends Controller
         ]);
 
         $statementFile = $request->file('statement_letter') ?: $request->file('surat_pernyataan');
-        if ($statementFile && $knowledge->status === KmsKnowledge::STATUS_REVISION_REQUESTED) {
+        if ($statementFile && in_array($knowledge->status, [KmsKnowledge::STATUS_REVISION_REQUESTED, KmsKnowledge::STATUS_DRAFT], true)) {
             $this->attachmentService->validateAndStoreStatementLetter(
                 $statementFile,
                 $knowledge,
