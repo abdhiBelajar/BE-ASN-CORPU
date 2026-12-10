@@ -16,6 +16,7 @@ use App\Http\Controllers\Api\AdminBkpsdm\LogAktivitasController;
 use App\Http\Controllers\Api\Root\RootDashboardController;
 use App\Http\Controllers\Api\Root\LogAktivitasController as RootLogAktivitasController;
 use App\Http\Controllers\Api\Root\BackupDatabaseController;
+use App\Http\Controllers\Api\Root\BackupSertifikatTteController;
 use App\Http\Controllers\Api\Root\EFileController;
 
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
@@ -246,7 +247,18 @@ Route::middleware(['auth:sanctum', 'role:root'])->prefix('root')->group(function
     Route::get('/backup-db/{id}/download', [BackupDatabaseController::class, 'download']);
     Route::delete('/backup-db/{id}', [BackupDatabaseController::class, 'destroy']);
 
-    // 4. E-File (Storage Management)
+    // 4. Backup Sertifikat ber-TTE (Arsip PDF TTE BSrE)
+    Route::get('/backup-sertifikat-tte', [BackupSertifikatTteController::class, 'index']);
+    Route::get('/backup-sertifikat-tte/overview', [BackupSertifikatTteController::class, 'overview']);
+    Route::get('/backup-sertifikat-tte/certificates', [BackupSertifikatTteController::class, 'certificates']);
+    Route::get('/backup-sertifikat-tte/certificates/{sertifikatId}/download', [BackupSertifikatTteController::class, 'downloadSingleCertificate']);
+    Route::post('/backup-sertifikat-tte/generate', [BackupSertifikatTteController::class, 'generate']);
+    Route::post('/backup-sertifikat-tte/{id}/verify', [BackupSertifikatTteController::class, 'verify']);
+    Route::post('/backup-sertifikat-tte/{id}/download-ticket', [BackupSertifikatTteController::class, 'createDownloadTicket']);
+    Route::get('/backup-sertifikat-tte/{id}/download', [BackupSertifikatTteController::class, 'download']);
+    Route::delete('/backup-sertifikat-tte/{id}', [BackupSertifikatTteController::class, 'destroy']);
+
+    // 5. E-File (Storage Management)
     Route::get('/e-file/summary', [EFileController::class, 'summary']);
     Route::get('/e-file/files', [EFileController::class, 'listFiles']);
     Route::get('/e-file/download', [EFileController::class, 'downloadFile']);
@@ -254,6 +266,10 @@ Route::middleware(['auth:sanctum', 'role:root'])->prefix('root')->group(function
     Route::post('/e-file/clean-orphans', [EFileController::class, 'cleanOrphans']);
     Route::delete('/e-file/file', [EFileController::class, 'deleteFile']);
 });
+
+// Streaming Arsip Backup Sertifikat ber-TTE dengan One-Time Ticket (TTL 60 detik, terikat IP & User Root)
+Route::get('/root/backup-sertifikat-tte/{id}/stream', [BackupSertifikatTteController::class, 'streamByTicket'])
+    ->middleware('throttle:30,1');
 
 // Private Media Streaming (SCORM, H5P, Video, Dokumen)
 Route::prefix('media')->group(function () {

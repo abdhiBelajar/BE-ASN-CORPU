@@ -88,6 +88,27 @@ class StorageManagerService
             'formatted'   => self::formatBytes($backupBytes),
         ];
 
+        // Hitung juga folder backup sertifikat ber-TTE
+        $tteBackupDir = CertificateTteBackupService::getBackupDirectory();
+        $tteBackupBytes = 0;
+        $tteBackupFiles = 0;
+        if (File::exists($tteBackupDir)) {
+            $tFiles = File::files($tteBackupDir);
+            foreach ($tFiles as $tf) {
+                if (strtolower($tf->getExtension()) === 'zip') {
+                    $tteBackupFiles++;
+                    $tteBackupBytes += $tf->getSize();
+                }
+            }
+        }
+        $categoriesData['backup_sertifikat_tte'] = [
+            'nama'        => 'Backup Sertifikat TTE',
+            'folder'      => CertificateTteBackupService::BACKUP_FOLDER_NAME,
+            'files_count' => $tteBackupFiles,
+            'bytes'       => $tteBackupBytes,
+            'formatted'   => self::formatBytes($tteBackupBytes),
+        ];
+
         // Hitung juga folder private media (SCORM, H5P, video, dokumen)
         $privateDir = storage_path('app/private');
         $privateBytes = 0;
@@ -111,8 +132,8 @@ class StorageManagerService
         $freeDiskBytes = disk_free_space($diskPath) ?: 0;
         $totalDiskBytes = disk_total_space($diskPath) ?: 0;
 
-        $totalUsedCombined = $totalUsedBytes + $backupBytes + $privateBytes;
-        $totalFilesCombined = $totalFilesCount + $backupFiles + $privateFiles;
+        $totalUsedCombined = $totalUsedBytes + $backupBytes + $tteBackupBytes + $privateBytes;
+        $totalFilesCombined = $totalFilesCount + $backupFiles + $tteBackupFiles + $privateFiles;
 
         return [
             'total_used_bytes' => $totalUsedCombined,
