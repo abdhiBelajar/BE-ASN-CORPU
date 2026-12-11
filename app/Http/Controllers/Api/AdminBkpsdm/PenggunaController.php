@@ -158,7 +158,8 @@ class PenggunaController extends Controller
 
         return \Illuminate\Support\Facades\DB::transaction(function() use ($request) {
             $simpeg = \App\Models\PegawaiSimpeg::where('nip', $request->nip)->first();
-            $namaLengkap = $request->nama_lengkap ?: ($simpeg?->nama_lengkap ?? '');
+            $rawNama = $request->nama_lengkap ?: ($simpeg?->nama_lengkap ?? '');
+            $namaLengkap = \App\Services\SimpegGetNipService::stripNamaGelar($rawNama) ?? trim((string) $rawNama);
             $jabatan = $request->jabatan ?: ($simpeg?->jabatan ?? null);
             $rumpun = $request->rumpun_jabatan ?: ($simpeg?->rumpun_jabatan ?? 'JP');
             if ($rumpun === 'Pelaksana') {
@@ -326,8 +327,9 @@ class PenggunaController extends Controller
                     ->update(['komunitas_id' => $request->komunitas_id]);
             }
 
-            if ($request->has('nama_lengkap')) {
-                $pengguna->nama_lengkap = $request->nama_lengkap;
+            if ($request->filled('nama_lengkap')) {
+                $pengguna->nama_lengkap = \App\Services\SimpegGetNipService::stripNamaGelar((string) $request->nama_lengkap)
+                    ?? trim((string) $request->nama_lengkap);
             }
 
             if ($request->exists('unit_kerja')) {

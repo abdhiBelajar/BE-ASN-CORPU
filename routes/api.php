@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\SsoController;
 use App\Http\Controllers\Api\AdminBkpsdm\DashboardController;
 use App\Http\Controllers\Api\AdminBkpsdm\PenggunaController;
+use App\Http\Controllers\Api\AdminBkpsdm\SimpegGetNipController;
 use App\Http\Controllers\Api\AdminBkpsdm\KomunitasController;
 use App\Http\Controllers\Api\AdminBkpsdm\ValidasiPembelajaranController;
 use App\Http\Controllers\Api\AdminBkpsdm\VerifikasiJpController;
@@ -90,6 +91,8 @@ Route::middleware(['auth:sanctum', 'role:admin_bkpsdm'])->prefix('admin-bkpsdm')
     // Pengguna
     Route::post('/pengguna/{id}/reset-password', [PenggunaController::class, 'resetPassword']);
     Route::apiResource('/pengguna', PenggunaController::class);
+    Route::get('/simpeg/pegawai/{nip}', [SimpegGetNipController::class, 'show'])
+        ->middleware('throttle:30,1');
     
     // Komunitas
     Route::get('/komunitas/export/pdf', [KomunitasController::class, 'exportPdf']);

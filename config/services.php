@@ -40,6 +40,18 @@ return [
         'key' => env('SIMPEG_API_KEY'),
     ],
 
+    'simpeg_lite' => [
+        'enabled' => filter_var(env('SIMPEG_LITE_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'base_url' => rtrim((string) env('SIMPEG_BASE_URL', 'https://simpeg.bulelengkab.go.id/index.php/api_lite'), '/'),
+        'client_id' => (string) env('SIMPEG_CLIENT_ID', ''),
+        'client_secret' => (string) env('SIMPEG_CLIENT_SECRET', ''),
+        'connect_timeout' => (int) env('SIMPEG_CONNECT_TIMEOUT', 15),
+        'timeout' => (int) env('SIMPEG_TIMEOUT', 20),
+        'verify_ssl' => filter_var(env('SIMPEG_VERIFY_SSL', true), FILTER_VALIDATE_BOOLEAN),
+        'force_ipv4' => filter_var(env('SIMPEG_FORCE_IPV4', true), FILTER_VALIDATE_BOOLEAN),
+        'resolve_ip' => (string) env('SIMPEG_RESOLVE_IP', ''),
+    ],
+
     'recaptcha' => [
         'site_key' => env('RECAPTCHA_SITE_KEY', '6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI'),
         'secret_key' => env('RECAPTCHA_SECRET_KEY', '6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe'),

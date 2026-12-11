@@ -167,6 +167,7 @@ class PenggunaProvisioningService
 
     /**
      * Normalisasi nilai rumpun_jabatan agar selalu cocok dengan ENUM('JPT', 'JA', 'JF', 'JP') di tabel pengguna.
+     * Mendukung kode singkat maupun label deskriptif dari API SIMPEG (mis. "Jabatan Fungsional Tertentu - JF").
      */
     public static function normalizeRumpunJabatan(?string $value): ?string
     {
@@ -174,16 +175,40 @@ class PenggunaProvisioningService
             return null;
         }
 
-        $normalized = strtoupper(trim($value));
+        $normalized = strtoupper((string) preg_replace('/\s+/', ' ', trim($value)));
         if ($normalized === '') {
             return null;
+        }
+
+        if (in_array($normalized, ['JPT', 'JA', 'JF', 'JP'], true)) {
+            return $normalized;
         }
 
         if ($normalized === 'PELAKSANA') {
             return 'JP';
         }
 
-        return in_array($normalized, ['JPT', 'JA', 'JF', 'JP'], true) ? $normalized : null;
+        if (preg_match('/-\s*(JPT|JA|JF|JP)\b/', $normalized, $matches) === 1) {
+            return $matches[1];
+        }
+
+        if (str_contains($normalized, 'PIMPINAN TINGGI')) {
+            return 'JPT';
+        }
+
+        if (str_contains($normalized, 'ADMINISTRATOR') || str_contains($normalized, 'PENGAWAS')) {
+            return 'JA';
+        }
+
+        if (str_contains($normalized, 'FUNGSIONAL')) {
+            return 'JF';
+        }
+
+        if (str_contains($normalized, 'PELAKSANA')) {
+            return 'JP';
+        }
+
+        return null;
     }
 
     /**
