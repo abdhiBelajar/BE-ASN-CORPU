@@ -375,4 +375,84 @@ class SimpegGetNipTest extends TestCase
             'nama_lengkap' => 'Putu Eka',
         ]);
     }
+
+    public function test_peserta_can_sync_own_profile_from_simpeg_and_persist_without_gelar(): void
+    {
+        $peserta = Pengguna::create([
+            'nip' => self::VALID_NIP,
+            'nama_lengkap' => 'Nama Lama',
+            'email' => 'peserta.sync@bulelengkab.go.id',
+            'kata_sandi_hash' => Hash::make('Password123!'),
+            'kata_sandi_diatur_pada' => now(),
+            'peran' => 'peserta',
+            'jabatan' => 'Jabatan Lama',
+            'rumpun_jabatan' => 'JP',
+            'unit_kerja' => 'Unit Lama',
+            'status' => 'aktif',
+        ]);
+        PenggunaPeran::create([
+            'pengguna_id' => $peserta->pengguna_id,
+            'peran' => 'peserta',
+        ]);
+
+        Http::fake([
+            self::BASE_URL . '/generate_token' => Http::response([
+                'access_token' => 'peserta-simpeg-token',
+                'expires_in' => 3600,
+            ], 200),
+            self::BASE_URL . '/get_data_pns/' . self::VALID_NIP => Http::response([
+                'success' => true,
+                'data' => [
+                    'nip' => self::VALID_NIP,
+                    'nama' => 'Dr. Ni Luh Sari, S.Kom., M.TI.',
+                    'jabatan' => 'Pranata Komputer Ahli Muda',
+                    'rumpun_jabatan' => 'Jabatan Fungsional Tertentu - JF',
+                    'unit_kerja' => 'Dinas Komunikasi, Informatika, Persandian, dan Statistik',
+                ],
+            ], 200),
+        ]);
+
+        $this->actingAs($peserta)
+            ->withHeader('X-Active-Role', 'peserta')
+            ->postJson('/api/user/sync-simpeg')
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.nama_lengkap', 'Ni Luh Sari')
+            ->assertJsonPath('data.jabatan', 'Pranata Komputer Ahli Muda')
+            ->assertJsonPath('data.rumpun_jabatan', 'JF')
+            ->assertJsonPath('data.unit_kerja', 'Dinas Komunikasi, Informatika, Persandian, dan Statistik');
+
+        $fresh = $peserta->fresh();
+        $this->assertSame('Ni Luh Sari', $fresh->nama_lengkap);
+        $this->assertSame('Pranata Komputer Ahli Muda', $fresh->jabatan);
+        $this->assertSame('JF', $fresh->rumpun_jabatan);
+        $this->assertSame('Dinas Komunikasi, Informatika, Persandian, dan Statistik', $fresh->unit_kerja);
+    }
+
+    public function test_peserta_sync_rejects_non_18_digit_nip_and_keeps_data_on_error(): void
+    {
+        Http::fake();
+
+        $non18Peserta = Pengguna::create([
+            'nip' => '12345',
+            'nama_lengkap' => 'Akun Uji',
+            'email' => 'non18@bulelengkab.go.id',
+            'kata_sandi_hash' => Hash::make('Password123!'),
+            'kata_sandi_diatur_pada' => now(),
+            'peran' => 'peserta',
+            'status' => 'aktif',
+        ]);
+        PenggunaPeran::create([
+            'pengguna_id' => $non18Peserta->pengguna_id,
+            'peran' => 'peserta',
+        ]);
+
+        $this->actingAs($non18Peserta)
+            ->withHeader('X-Active-Role', 'peserta')
+            ->postJson('/api/user/sync-simpeg')
+            ->assertStatus(422)
+            ->assertJsonPath('code', 'INVALID_NIP');
+
+        Http::assertNothingSent();
+    }
 }

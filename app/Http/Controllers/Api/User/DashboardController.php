@@ -6,8 +6,11 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use App\Models\PendaftaranPembelajaran;
 use App\Models\Pembelajaran;
+use App\Models\Pengguna;
 use App\Models\Sertifikat;
 use App\Models\PembelajaranJp;
+use App\Services\LogAktivitasService;
+use App\Services\SimpegGetNipService;
 
 class DashboardController extends Controller
 {
@@ -235,6 +238,79 @@ class DashboardController extends Controller
                 'rekomendasi' => $rekomendasi,
                 'activities' => $activities
             ]
+        ]);
+    }
+
+    public function syncSimpeg(Request $request, SimpegGetNipService $simpegGetNip)
+    {
+        $user = $request->user();
+        $cleanNip = trim((string) ($user->nip ?? ''));
+
+        if (strlen($cleanNip) !== 18 || !ctype_digit($cleanNip)) {
+            return response()->json([
+                'success' => false,
+                'code' => 'INVALID_NIP',
+                'message' => 'Sinkronisasi SIMPEG hanya tersedia untuk akun dengan NIP 18 digit angka.',
+            ], 422);
+        }
+
+        $result = $simpegGetNip->getByNip($cleanNip);
+
+        if (!($result['success'] ?? false)) {
+            return response()->json([
+                'success' => false,
+                'code' => $result['code'] ?? 'SIMPEG_ERROR',
+                'message' => $result['message'] ?? 'Gagal menyinkronkan data dari SIMPEG.',
+            ], (int) ($result['http_status'] ?? 502));
+        }
+
+        $simpegData = $result['data'] ?? [];
+        $oldData = $user->only(['nama_lengkap', 'jabatan', 'rumpun_jabatan', 'unit_kerja']);
+
+        $cleanedName = SimpegGetNipService::stripNamaGelar($simpegData['nama_lengkap'] ?? null);
+        if ($cleanedName !== null) {
+            $user->nama_lengkap = $cleanedName;
+        }
+        if (!empty($simpegData['jabatan'])) {
+            $user->jabatan = $simpegData['jabatan'];
+        }
+        if (!empty($simpegData['rumpun_jabatan'])) {
+            $user->rumpun_jabatan = $simpegData['rumpun_jabatan'];
+        }
+        if (!empty($simpegData['unit_kerja'])) {
+            $user->unit_kerja = $simpegData['unit_kerja'];
+        }
+
+        $user->save();
+        $user->refresh();
+
+        LogAktivitasService::log([
+            'user' => $user,
+            'module' => 'PROFIL_PESERTA',
+            'action' => 'SYNC_SIMPEG',
+            'status' => 'sukses',
+            'severity' => 'info',
+            'description' => "Peserta {$user->nama_lengkap} (NIP: {$user->nip}) menyinkronkan data kepegawaian dari SIMPEG",
+            'subject_type' => Pengguna::class,
+            'subject_id' => $user->pengguna_id,
+            'old_data' => $oldData,
+            'new_data' => $user->only(['nama_lengkap', 'jabatan', 'rumpun_jabatan', 'unit_kerja']),
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Data kepegawaian berhasil disinkronkan dari SIMPEG.',
+            'source' => 'simpeg',
+            'data' => [
+                'nama_lengkap' => $user->nama_lengkap,
+                'nip' => $user->nip,
+                'jabatan' => $user->jabatan ?: 'Pegawai ASN',
+                'unit_kerja' => $user->unit_kerja ?: 'Pemerintah Kabupaten Buleleng',
+                'email' => $user->email,
+                'rumpun_jabatan' => $user->rumpun_jabatan,
+                'peran' => $user->peran,
+                'roles' => $user->roles_list,
+            ],
         ]);
     }
 }

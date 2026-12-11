@@ -193,6 +193,8 @@ Route::middleware(['auth:sanctum', 'role:admin_komunitas'])->prefix('admin-komun
 Route::middleware(['auth:sanctum', 'role:peserta'])->prefix('user')->group(function () {
     // Dashboard
     Route::get('/dashboard', [\App\Http\Controllers\Api\User\DashboardController::class, 'index']);
+    Route::post('/sync-simpeg', [\App\Http\Controllers\Api\User\DashboardController::class, 'syncSimpeg'])
+        ->middleware('throttle:10,1');
 
     // Katalog & Pendaftaran
     Route::get('/katalog', [\App\Http\Controllers\Api\User\KatalogController::class, 'index']);
