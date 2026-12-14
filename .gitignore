@@ -1,99 +1,99 @@
-# # ===============================
-# # 1. Environment & Credentials
-# # ===============================
-# .env
-# .env.backup
-# .env.production
-# .env.local
-# auth.json
-# Homestead.json
-# Homestead.yaml
+# ===============================
+# 1. Environment & Credentials
+# ===============================
+.env
+.env.backup
+.env.production
+.env.local
+auth.json
+Homestead.json
+Homestead.yaml
 
-# # ===============================
-# # 2. Data Sensitif PII & File Dump
-# # ===============================
-# # Data ASN CSV / Excel
-# /database/data/*
-# !/database/data/pegawai.example.csv
-# *.csv
-# *.xlsx
-# *.xls
-# *.sql
-# *.sqlite*
+# ===============================
+# 2. Data Sensitif PII & File Dump
+# ===============================
+# Data ASN CSV / Excel
+/database/data/*
+!/database/data/pegawai.example.csv
+*.csv
+*.xlsx
+*.xls
+*.sql
+*.sqlite*
 
-# # ===============================
-# # 3. Berkas Legal & Unggahan User
-# # ===============================
-# # Tanda tangan pejabat untuk sertifikat
-# public/ttd_pejabat.png
-# public/*.pem
+# ===============================
+# 3. Berkas Legal & Unggahan User
+# ===============================
+# Tanda tangan pejabat untuk sertifikat
+public/ttd_pejabat.png
+public/*.pem
 
-# # User uploads & storage
-# /storage/app/public/*
-# !/storage/app/public/.gitignore
-# /storage/app/private/*
-# !/storage/app/private/.gitignore
-# /public/storage
+# User uploads & storage
+/storage/app/public/*
+!/storage/app/public/.gitignore
+/storage/app/private/*
+!/storage/app/private/.gitignore
+/public/storage
 
-# # ===============================
-# # 4. Logs & Cache Laravel
-# # ===============================
-# *.log
-# /storage/logs/*.log
-# /storage/framework/cache/data/*
-# !/storage/framework/cache/data/.gitignore
-# /storage/framework/sessions/*
-# !/storage/framework/sessions/.gitignore
-# /storage/framework/views/*
-# !/storage/framework/views/.gitignore
-# /storage/pail
-# .phpunit.result.cache
-# /.phpunit.cache
+# ===============================
+# 4. Logs & Cache Laravel
+# ===============================
+*.log
+/storage/logs/*.log
+/storage/framework/cache/data/*
+!/storage/framework/cache/data/.gitignore
+/storage/framework/sessions/*
+!/storage/framework/sessions/.gitignore
+/storage/framework/views/*
+!/storage/framework/views/.gitignore
+/storage/pail
+.phpunit.result.cache
+/.phpunit.cache
 
 
-# # ===============================
-# # 5. Dependency & Build
-# # ===============================
-# /vendor
-# /node_modules
-# /public/build
-# /public/hot
+# ===============================
+# 5. Dependency & Build
+# ===============================
+/vendor
+/node_modules
+/public/build
+/public/hot
 
-# # ===============================
-# # 6. Editor & OS
-# # ===============================
-# .DS_Store
-# Thumbs.db
-# /.idea
-# /.vscode
-# /.fleet
-# /.zed
+# ===============================
+# 6. Editor & OS
+# ===============================
+.DS_Store
+Thumbs.db
+/.idea
+/.vscode
+/.fleet
+/.zed
 
-# # ===============================
-# # 7. Seeders (Dikecualikan dari Git)
-# # ===============================
-# /database/seeders/*
-# !/database/seeders/.gitkeep
-# !/database/seeders/DatabaseSeeder.php
-# !/database/seeders/AdminSystemSeeder.php
-# !/database/seeders/AdminBkpsdmSeeder.php
-# !/database/seeders/KmsInitialSeeder.php
+# ===============================
+# 7. Seeders (Dikecualikan dari Git)
+# ===============================
+/database/seeders/*
+!/database/seeders/.gitkeep
+!/database/seeders/DatabaseSeeder.php
+!/database/seeders/AdminSystemSeeder.php
+!/database/seeders/AdminBkpsdmSeeder.php
+!/database/seeders/KmsInitialSeeder.php
 
-# # ===============================
-# # 8. Firebase
-# # ===============================
-# /storage/app/firebase/
+# ===============================
+# 8. Firebase
+# ===============================
+/storage/app/firebase/
 
-# /jmeter-load-test/
+/jmeter-load-test/
 
 # ===============================
 # 9. Ignore semua file & folder kecuali NonaktifkanPenggunaProduksiCommand.php
 # ===============================
-/*
-!/app/
-/app/*
-!/app/Console/
-/app/Console/*
-!/app/Console/Commands/
-/app/Console/Commands/*
-!/app/Console/Commands/NonaktifkanPenggunaProduksiCommand.php
+# /*
+# !/app/
+# /app/*
+# !/app/Console/
+# /app/Console/*
+# !/app/Console/Commands/
+# /app/Console/Commands/*
+# !/app/Console/Commands/NonaktifkanPenggunaProduksiCommand.php
