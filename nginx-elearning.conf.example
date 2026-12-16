@@ -38,6 +38,30 @@ server {
         include fastcgi_params;
     }
 
+    # Cache jangka panjang untuk aset statis hasil build Vite (berisi content hash)
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        try_files $uri =404;
+    }
+
+    # Dokumentasi llms.txt untuk agen AI (jangan fallback ke index.html)
+    location = /llms.txt {
+        default_type "text/markdown; charset=utf-8";
+        add_header Cache-Control "public, max-age=3600";
+        try_files $uri =404;
+    }
+
+    # Izinkan /.well-known/ (ACME Certbot & ARD discovery) sebelum blokir dotfile
+    location ^~ /.well-known/ {
+        try_files $uri =404;
+    }
+
+    # Jangan cache index.html agar browser selalu memuat referensi bundle terbaru
+    location = /index.html {
+        add_header Cache-Control "no-cache";
+    }
+
     # Frontend Single Page Application fallback
     location / {
         try_files $uri $uri/ /index.html;
