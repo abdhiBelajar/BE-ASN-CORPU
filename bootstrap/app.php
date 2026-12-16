@@ -20,6 +20,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'role' => \App\Http\Middleware\CheckRole::class,
             'account_active' => \App\Http\Middleware\EnsureAccountIsActive::class,
+            'api_client' => \App\Http\Middleware\VerifyApiClientToken::class,
         ]);
         $middleware->redirectGuestsTo(function (\Illuminate\Http\Request $request) {
             if ($request->is('api/*') || $request->expectsJson()) {

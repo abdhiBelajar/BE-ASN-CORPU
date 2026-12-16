@@ -17,11 +17,11 @@ Route::get('/login', function () {
     return redirect('/');
 })->name('login');
 
-// Catch-all SPA route
+// Catch-all SPA route (jangan tangkap path /api/* agar endpoint API tak dikenal mengembalikan 404 JSON)
 Route::get('/{any}', function () {
     $indexPath = public_path('index.html');
     if (file_exists($indexPath)) {
         return file_get_contents($indexPath);
     }
     return response("File index.html belum ditemukan.", 404);
-})->where('any', '.*');
+})->where('any', '^(?!api(?:/|$)).*');

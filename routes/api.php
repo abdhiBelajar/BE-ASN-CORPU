@@ -19,6 +19,8 @@ use App\Http\Controllers\Api\Root\LogAktivitasController as RootLogAktivitasCont
 use App\Http\Controllers\Api\Root\BackupDatabaseController;
 use App\Http\Controllers\Api\Root\BackupSertifikatTteController;
 use App\Http\Controllers\Api\Root\EFileController;
+use App\Http\Controllers\Api\Root\ApiClientController;
+use App\Http\Controllers\Api\Integration\IntegrationSampleController;
 
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
 Route::post('/forgot-password/check-nip', [AuthController::class, 'checkNip'])->middleware('throttle:check-nip');
@@ -270,6 +272,43 @@ Route::middleware(['auth:sanctum', 'role:root'])->prefix('root')->group(function
     Route::get('/e-file/scan-orphans', [EFileController::class, 'scanOrphans']);
     Route::post('/e-file/clean-orphans', [EFileController::class, 'cleanOrphans']);
     Route::delete('/e-file/file', [EFileController::class, 'deleteFile']);
+
+    // 6. Manajemen API Client & Token Integrasi
+    Route::get('/api-clients/scopes', [ApiClientController::class, 'scopes']);
+    Route::get('/api-clients', [ApiClientController::class, 'index']);
+    Route::post('/api-clients', [ApiClientController::class, 'store']);
+    Route::get('/api-clients/{id}', [ApiClientController::class, 'show'])->whereNumber('id');
+    Route::put('/api-clients/{id}', [ApiClientController::class, 'update'])->whereNumber('id');
+    Route::patch('/api-clients/{id}/toggle-status', [ApiClientController::class, 'toggleStatus'])->whereNumber('id');
+    Route::post('/api-clients/{id}/regenerate-token', [ApiClientController::class, 'regenerateToken'])->whereNumber('id');
+    Route::delete('/api-clients/{id}', [ApiClientController::class, 'destroy'])->whereNumber('id');
+});
+
+// API Integrasi Eksternal (Autentikasi via Bearer Token Aplikasi Client + Scope)
+Route::prefix('integration')->middleware('throttle:120,1')->group(function () {
+    Route::get('/ping', [IntegrationSampleController::class, 'ping'])
+        ->middleware('api_client:integration:ping');
+
+    Route::get('/kursus', [IntegrationSampleController::class, 'kursus'])
+        ->middleware('api_client:kursus:read');
+
+    Route::get('/pegawai', [IntegrationSampleController::class, 'pegawai'])
+        ->middleware('api_client:pegawai:read');
+    Route::get('/pegawai/{nip}', [IntegrationSampleController::class, 'pegawaiDetail'])
+        ->middleware('api_client:pegawai:read');
+
+    Route::get('/jp', [IntegrationSampleController::class, 'rekapJp'])
+        ->middleware('api_client:jp:read');
+    Route::get('/jp/{nip}', [IntegrationSampleController::class, 'rekapJpByNip'])
+        ->middleware('api_client:jp:read');
+
+    Route::get('/sertifikat', [IntegrationSampleController::class, 'sertifikat'])
+        ->middleware('api_client:sertifikat:read');
+    Route::get('/sertifikat/{id}/pdf', [IntegrationSampleController::class, 'sertifikatPdf'])
+        ->middleware('api_client:sertifikat:read');
+    Route::get('/sertifikat/{id}', [IntegrationSampleController::class, 'sertifikatDetail'])
+        ->middleware('api_client:sertifikat:read')
+        ->where('id', '.*');
 });
 
 // Streaming Arsip Backup Sertifikat ber-TTE dengan One-Time Ticket (TTL 60 detik, terikat IP & User Root)
