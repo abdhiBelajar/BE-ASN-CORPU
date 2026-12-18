@@ -179,7 +179,10 @@ class CertificateVerificationController extends Controller
      */
     public function riwayatValidasi(Request $request)
     {
-        $query = ValidasiSertifikat::with(['sertifikat.pendaftaran.pembelajaran', 'sertifikat.pendaftaran.pengguna'])
+        $baseQuery = ValidasiSertifikat::whereHas('sertifikat.pendaftaran.pengguna', fn($q) => $q->aktif());
+
+        $query = (clone $baseQuery)
+            ->with(['sertifikat.pendaftaran.pembelajaran', 'sertifikat.pendaftaran.pengguna'])
             ->orderBy('scanned_at', 'desc')
             ->orderBy('id', 'desc');
 
@@ -198,9 +201,9 @@ class CertificateVerificationController extends Controller
         $perPage = max(1, min((int) $request->integer('per_page', 15), 100));
         $logs = $query->paginate($perPage);
 
-        $totalValidasi = ValidasiSertifikat::count();
-        $totalSertifikatDivalidasi = ValidasiSertifikat::distinct('sertifikat_id')->count('sertifikat_id');
-        $validasiHariIni = ValidasiSertifikat::whereDate('scanned_at', today())->count();
+        $totalValidasi = (clone $baseQuery)->count();
+        $totalSertifikatDivalidasi = (clone $baseQuery)->distinct('sertifikat_id')->count('sertifikat_id');
+        $validasiHariIni = (clone $baseQuery)->whereDate('scanned_at', today())->count();
 
         return response()->json([
             'message' => 'Riwayat validasi sertifikat berhasil diambil',

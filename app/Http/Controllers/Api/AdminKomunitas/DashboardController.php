@@ -21,12 +21,23 @@ class DashboardController extends Controller
         $pembelajaranList = Pembelajaran::whereIn('komunitas_id', $komunitasIds)->get();
         $pembelajaranIds = $pembelajaranList->pluck('pembelajaran_id');
 
-        $allPendaftaran = PendaftaranPembelajaran::whereIn('pembelajaran_id', $pembelajaranIds)->get();
+        $allPendaftaran = PendaftaranPembelajaran::whereIn('pembelajaran_id', $pembelajaranIds)
+            ->whereHas('pengguna', fn($q) => $q->aktif())
+            ->get();
         $pendaftaranIds = $allPendaftaran->pluck('pendaftaran_id');
 
         $totalPeserta = $allPendaftaran->unique('pengguna_id')->count();
         $aktif = $pembelajaranList->where('status', 'dipublikasikan')->count();
-        $rataProgres = $allPendaftaran->count() > 0 ? round($allPendaftaran->avg('persentase_progres') ?? 0, 1) : 0;
+        $totalAsnAktif = \App\Models\Pengguna::asnAktif()->count();
+        $asnLulusKomunitas = PendaftaranPembelajaran::whereIn('pembelajaran_id', $pembelajaranIds)
+            ->whereHas('pengguna', fn($q) => $q->asnAktif())
+            ->where(function ($q) {
+                $q->whereIn('status_pendaftaran', ['lulus', 'selesai'])
+                  ->orWhereHas('sertifikat');
+            })
+            ->distinct('pengguna_id')
+            ->count('pengguna_id');
+        $rataProgres = \App\Models\Pengguna::hitungPersentaseProgresAsn($asnLulusKomunitas, $totalAsnAktif);
         $sertifikat = Sertifikat::whereIn('pendaftaran_id', $pendaftaranIds)->count();
         $pendingRequestCount = PendaftaranPembelajaran::whereIn('pembelajaran_id', $pembelajaranIds)
             ->where('status_persetujuan', 'menunggu')
@@ -38,11 +49,20 @@ class DashboardController extends Controller
             ->latest('dibuat_pada')
             ->take(5)
             ->get()
-            ->map(function ($c) {
-                $enrolled = PendaftaranPembelajaran::where('pembelajaran_id', $c->pembelajaran_id)->count();
-                $avgProg = PendaftaranPembelajaran::where('pembelajaran_id', $c->pembelajaran_id)->avg('persentase_progres') ?? 0;
+            ->map(function ($c) use ($totalAsnAktif) {
+                $enrolled = PendaftaranPembelajaran::where('pembelajaran_id', $c->pembelajaran_id)
+                    ->whereHas('pengguna', fn($q) => $q->aktif())
+                    ->count();
+                $asnLulusKursus = PendaftaranPembelajaran::where('pembelajaran_id', $c->pembelajaran_id)
+                    ->whereHas('pengguna', fn($q) => $q->asnAktif())
+                    ->where(function ($q) {
+                        $q->whereIn('status_pendaftaran', ['lulus', 'selesai'])
+                          ->orWhereHas('sertifikat');
+                    })
+                    ->distinct('pengguna_id')
+                    ->count('pengguna_id');
                 $c->total_peserta = $enrolled;
-                $c->rata_rata_progres = round($avgProg, 1);
+                $c->rata_rata_progres = \App\Models\Pengguna::hitungPersentaseProgresAsn($asnLulusKursus, $totalAsnAktif);
                 $c->modules_count = $c->modul_count ?? 0;
                 return $c;
             });

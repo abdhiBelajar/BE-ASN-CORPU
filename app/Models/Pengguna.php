@@ -51,6 +51,40 @@ class Pengguna extends Authenticatable
         return !is_null($this->kata_sandi_diatur_pada);
     }
 
+    /** Scope pengguna berstatus aktif saja. */
+    public function scopeAktif($query)
+    {
+        return $query->where($this->qualifyColumn('status'), 'aktif');
+    }
+
+    /** Scope seluruh akun ASN aktif (status aktif, bukan akun sistem root). */
+    public function scopeAsnAktif($query)
+    {
+        return $query->aktif()
+            ->whereRaw('LOWER(TRIM(COALESCE(' . $this->qualifyColumn('nip') . ", ''))) != ?", ['root'])
+            ->where(function ($q) {
+                $q->whereNull($this->qualifyColumn('peran'))
+                  ->orWhere($this->qualifyColumn('peran'), '!=', 'root');
+            })
+            ->whereDoesntHave('daftarPeran', function ($q) {
+                $q->where('peran', 'root');
+            });
+    }
+
+    /**
+     * Hitung persentase progres pembelajaran:
+     * jumlah ASN aktif unik yang lulus/selesai atau memiliki sertifikat dibagi total ASN aktif (non-root).
+     */
+    public static function hitungPersentaseProgresAsn(int $jumlahAsnLulusAtauSertifikat, ?int $totalAsnAktif = null): float
+    {
+        $denominator = $totalAsnAktif ?? static::asnAktif()->count();
+        if ($denominator <= 0 || $jumlahAsnLulusAtauSertifikat <= 0) {
+            return 0.0;
+        }
+
+        return round(min(100, ($jumlahAsnLulusAtauSertifikat / $denominator) * 100), 1);
+    }
+
     /** Set sandi acak yang tidak diketahui siapa pun + tandai belum aktivasi. Belum di-save. */
     public function acakKataSandi(?string $precomputedHash = null): static
     {

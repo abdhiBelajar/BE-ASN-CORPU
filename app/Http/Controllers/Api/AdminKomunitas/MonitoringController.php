@@ -21,6 +21,7 @@ class MonitoringController extends Controller
         }
 
         $peserta = \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $pembelajaran_id)
+                        ->whereHas('pengguna', fn($q) => $q->aktif())
                         ->with(['pengguna' => function($q) {
                             $q->select('pengguna_id', 'nama_lengkap', 'nip', 'rumpun_jabatan', 'unit_kerja', 'jabatan');
                         }])
@@ -47,13 +48,23 @@ class MonitoringController extends Controller
         $perPage = $request->input('per_page') === 'all' ? 'all' : max(1, min((int) $request->input('per_page', 10), 100));
         $page = max(1, (int) $request->input('page', 1));
 
-        // 1. STATISTIK TAB PESERTA (dihitung secara agregat efisien di DB)
-        $pendaftaranBaseQuery = \App\Models\PendaftaranPembelajaran::whereIn('pembelajaran_id', $pembelajaranIds);
+        // 1. STATISTIK TAB PESERTA (dihitung secara agregat efisien di DB, hanya pengguna aktif)
+        $pendaftaranBaseQuery = \App\Models\PendaftaranPembelajaran::whereIn('pembelajaran_id', $pembelajaranIds)
+            ->whereHas('pengguna', fn($q) => $q->aktif());
         $totalPeserta = (clone $pendaftaranBaseQuery)->distinct('pengguna_id')->count('pengguna_id');
-        $rataRataProgres = round((float) ((clone $pendaftaranBaseQuery)->avg('persentase_progres') ?? 0), 1);
+        $totalAsnAktif = \App\Models\Pengguna::asnAktif()->count();
+        $asnLulusAtauSertifikat = \App\Models\PendaftaranPembelajaran::whereIn('pembelajaran_id', $pembelajaranIds)
+            ->whereHas('pengguna', fn($q) => $q->asnAktif())
+            ->where(function ($q) {
+                $q->whereIn('status_pendaftaran', ['lulus', 'selesai'])
+                  ->orWhereHas('sertifikat');
+            })
+            ->distinct('pengguna_id')
+            ->count('pengguna_id');
+        $rataRataProgres = \App\Models\Pengguna::hitungPersentaseProgresAsn($asnLulusAtauSertifikat, $totalAsnAktif);
         $lulusPostTest = (clone $pendaftaranBaseQuery)->whereIn('status_pendaftaran', ['lulus', 'selesai'])->count();
-        $sertifikatTerbit = \App\Models\Sertifikat::whereHas('pendaftaran', fn($q) => $q->whereIn('pembelajaran_id', $pembelajaranIds))->count();
-        $totalUlasanCount = \App\Models\UlasanPembelajaran::whereHas('pendaftaran', fn($q) => $q->whereIn('pembelajaran_id', $pembelajaranIds))->count();
+        $sertifikatTerbit = \App\Models\Sertifikat::whereHas('pendaftaran', fn($q) => $q->whereIn('pembelajaran_id', $pembelajaranIds)->whereHas('pengguna', fn($qu) => $qu->aktif()))->count();
+        $totalUlasanCount = \App\Models\UlasanPembelajaran::whereHas('pendaftaran', fn($q) => $q->whereIn('pembelajaran_id', $pembelajaranIds)->whereHas('pengguna', fn($qu) => $qu->aktif()))->count();
 
         $statsPeserta = [
             'total_peserta'     => $totalPeserta,
@@ -66,7 +77,8 @@ class MonitoringController extends Controller
         // 2. JIKA TAB ULASAN YANG AKTIF
         if ($activeTab === 'ulasan') {
             $ulasanBaseQuery = \App\Models\UlasanPembelajaran::whereHas('pendaftaran', function($q) use ($pembelajaranIds) {
-                $q->whereIn('pembelajaran_id', $pembelajaranIds);
+                $q->whereIn('pembelajaran_id', $pembelajaranIds)
+                  ->whereHas('pengguna', fn($qu) => $qu->aktif());
             })->with([
                 'pendaftaran.pengguna:pengguna_id,nama_lengkap,nip,rumpun_jabatan,unit_kerja',
                 'pendaftaran.pembelajaran:pembelajaran_id,judul_pembelajaran,kategori'
@@ -167,6 +179,7 @@ class MonitoringController extends Controller
 
         // 3. TAB PESERTA (Default)
         $pesertaQuery = \App\Models\PendaftaranPembelajaran::whereIn('pembelajaran_id', $pembelajaranIds)
+            ->whereHas('pengguna', fn($q) => $q->aktif())
             ->with([
                 'pengguna:pengguna_id,nama_lengkap,nip,rumpun_jabatan,unit_kerja,jabatan',
                 'pembelajaran:pembelajaran_id,judul_pembelajaran,kategori',
@@ -184,8 +197,10 @@ class MonitoringController extends Controller
         if ($request->filled('search')) {
             $s = trim($request->search);
             $pesertaQuery->whereHas('pengguna', function($q) use ($s) {
-                $q->where('nama_lengkap', 'like', "%{$s}%")
-                  ->orWhere('nip', 'like', "%{$s}%");
+                $q->aktif()->where(function ($sub) use ($s) {
+                    $sub->where('nama_lengkap', 'like', "%{$s}%")
+                        ->orWhere('nip', 'like', "%{$s}%");
+                });
             });
         }
 

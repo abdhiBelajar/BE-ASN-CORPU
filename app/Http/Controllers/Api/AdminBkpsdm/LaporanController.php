@@ -17,19 +17,22 @@ class LaporanController extends Controller
     {
         $hasCourseFilter = $request->filled('pembelajaran_id') || $request->filled('komunitas_id') || $request->filled('status_sertifikat');
 
-        $pendaftaranQuery = \App\Models\PendaftaranPembelajaran::with([
-            'pengguna.komunitas',
-            'pembelajaran.komunitas',
-            'pembelajaran.kategoriKursus',
-            'sertifikat',
-            'ulasan'
-        ]);
+        $pendaftaranQuery = \App\Models\PendaftaranPembelajaran::whereHas('pengguna', fn($q) => $q->aktif())
+            ->with([
+                'pengguna.komunitas',
+                'pembelajaran.komunitas',
+                'pembelajaran.kategoriKursus',
+                'sertifikat',
+                'ulasan'
+            ]);
 
         if ($request->filled('search')) {
             $search = $request->search;
             $pendaftaranQuery->whereHas('pengguna', function ($q) use ($search) {
-                $q->where('nama_lengkap', 'like', "%{$search}%")
-                  ->orWhere('nip', 'like', "%{$search}%");
+                $q->aktif()->where(function ($sub) use ($search) {
+                    $sub->where('nama_lengkap', 'like', "%{$search}%")
+                        ->orWhere('nip', 'like', "%{$search}%");
+                });
             });
         }
 
@@ -132,7 +135,7 @@ class LaporanController extends Controller
         // If no course/community filter is specified, also append participants with no enrollments
         if (!$hasCourseFilter) {
             $registeredUserIds = $pendaftarans->pluck('pengguna_id')->unique()->toArray();
-            $unregisteredQuery = \App\Models\Pengguna::with(['komunitas'])->where('peran', 'peserta')
+            $unregisteredQuery = \App\Models\Pengguna::with(['komunitas'])->aktif()->where('peran', 'peserta')
                 ->whereNotIn('pengguna_id', $registeredUserIds);
 
             if ($request->filled('search')) {
@@ -184,10 +187,24 @@ class LaporanController extends Controller
         $items = $this->getPesertaData($request);
         $total = $items->count();
 
+        $totalAsnAktif = \App\Models\Pengguna::asnAktif()->count();
+        $lulusUserIds = $items
+            ->filter(fn($item) => in_array($item['status_pendaftaran'] ?? null, ['lulus', 'selesai'], true) || !empty($item['has_sertifikat']))
+            ->pluck('pengguna_id')
+            ->filter()
+            ->unique()
+            ->values();
+
+        $asnLulusAtauSertifikat = $lulusUserIds->isEmpty()
+            ? 0
+            : \App\Models\Pengguna::asnAktif()->whereIn('pengguna_id', $lulusUserIds)->count();
+
+        $progresRataRata = \App\Models\Pengguna::hitungPersentaseProgresAsn($asnLulusAtauSertifikat, $totalAsnAktif);
+
         // Calculate overall stats for cards
         $stats = [
             'total_peserta' => $total,
-            'progres_rata_rata' => $total > 0 ? round($items->avg('progres')) : 0,
+            'progres_rata_rata' => $progresRataRata,
             'sertifikat_terbit' => $items->where('has_sertifikat', true)->count(),
             'tingkat_kelulusan' => $total > 0 ? round(($items->where('status_pendaftaran', 'lulus')->count() / $total) * 100) : 0,
         ];
@@ -285,10 +302,11 @@ class LaporanController extends Controller
 
     protected function buildUlasanQuery(Request $request)
     {
-        $query = \App\Models\UlasanPembelajaran::with([
-            'pendaftaran.pengguna',
-            'pendaftaran.pembelajaran.komunitas'
-        ]);
+        $query = \App\Models\UlasanPembelajaran::whereHas('pendaftaran.pengguna', fn($q) => $q->aktif())
+            ->with([
+                'pendaftaran.pengguna',
+                'pendaftaran.pembelajaran.komunitas'
+            ]);
 
         if ($request->filled('komunitas_id')) {
             $query->whereHas('pendaftaran.pembelajaran', function ($q) use ($request) {
@@ -485,12 +503,14 @@ class LaporanController extends Controller
             ->values()
             ->map(function ($c) {
                 $baseGraduatedQuery = \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $c->pembelajaran_id)
-                    ->whereIn('status_pendaftaran', ['lulus', 'selesai']);
+                    ->whereIn('status_pendaftaran', ['lulus', 'selesai'])
+                    ->whereHas('pengguna', fn($q) => $q->aktif());
 
                 $totalLulus = (clone $baseGraduatedQuery)->count();
 
                 $totalSertifikat = \App\Models\Sertifikat::whereHas('pendaftaran', function ($q) use ($c) {
-                    $q->where('pembelajaran_id', $c->pembelajaran_id);
+                    $q->where('pembelajaran_id', $c->pembelajaran_id)
+                      ->whereHas('pengguna', fn($qu) => $qu->aktif());
                 })->count();
 
                 // Hitung dari basis peserta lulus agar konsisten dengan filter antrean pada exportKpkCertificatesZip
@@ -544,14 +564,15 @@ class LaporanController extends Controller
             || in_array($request->input('format'), ['sign', 'nip_sign', 'signed', 'nip_signed'], true);
         $scope = $request->input('scope', 'pending_tte'); // 'pending_tte' (hanya belum TTE) atau 'all' (semua peserta lulus)
 
-        $query = \App\Models\PendaftaranPembelajaran::with([
-            'pengguna',
-            'pembelajaran.kategoriKursus',
-            'pembelajaran.pembelajaranJp',
-            'pembelajaran.komunitas',
-            'pembelajaran.moduls',
-            'sertifikat'
-        ])->whereIn('status_pendaftaran', ['lulus', 'selesai']);
+        $query = \App\Models\PendaftaranPembelajaran::whereHas('pengguna', fn($q) => $q->aktif())
+            ->with([
+                'pengguna',
+                'pembelajaran.kategoriKursus',
+                'pembelajaran.pembelajaranJp',
+                'pembelajaran.komunitas',
+                'pembelajaran.moduls',
+                'sertifikat'
+            ])->whereIn('status_pendaftaran', ['lulus', 'selesai']);
 
         if ($pembelajaranId && $pembelajaranId !== 'all') {
             $query->where('pembelajaran_id', $pembelajaranId);
@@ -573,8 +594,10 @@ class LaporanController extends Controller
         if ($request->filled('search')) {
             $search = $request->search;
             $query->whereHas('pengguna', function ($q) use ($search) {
-                $q->where('nama_lengkap', 'like', "%{$search}%")
-                  ->orWhere('nip', 'like', "%{$search}%");
+                $q->aktif()->where(function ($sub) use ($search) {
+                    $sub->where('nama_lengkap', 'like', "%{$search}%")
+                        ->orWhere('nip', 'like', "%{$search}%");
+                });
             });
         }
 
@@ -846,6 +869,7 @@ class LaporanController extends Controller
                     'tte_type' => $c->isKpkCourse() ? 'kpk' : 'perbendaharaan_blud',
                     'total_lulus' => \App\Models\PendaftaranPembelajaran::where('pembelajaran_id', $c->pembelajaran_id)
                         ->whereIn('status_pendaftaran', ['lulus', 'selesai'])
+                        ->whereHas('pengguna', fn($q) => $q->aktif())
                         ->count(),
                 ];
             });
@@ -866,6 +890,7 @@ class LaporanController extends Controller
         $pendaftarans = \App\Models\PendaftaranPembelajaran::with(['pengguna', 'sertifikat'])
             ->where('pembelajaran_id', $pembelajaranId)
             ->whereIn('status_pendaftaran', ['lulus', 'selesai'])
+            ->whereHas('pengguna', fn($q) => $q->aktif())
             ->get();
 
         $participants = $pendaftarans->map(function ($p) {
@@ -932,12 +957,13 @@ class LaporanController extends Controller
      */
     public function laporanTeknis(Request $request)
     {
-        $query = \App\Models\HelpTiket::with([
-            'pengguna' => function ($q) {
-                $q->withTrashed()->with(['adminKomunitas.komunitas', 'daftarPeran']);
-            },
-            'penangan'
-        ]);
+        $query = \App\Models\HelpTiket::whereHas('pengguna', fn($q) => $q->aktif())
+            ->with([
+                'pengguna' => function ($q) {
+                    $q->with(['adminKomunitas.komunitas', 'daftarPeran']);
+                },
+                'penangan'
+            ]);
 
         // Filter status tiket
         if ($request->filled('status')) {
